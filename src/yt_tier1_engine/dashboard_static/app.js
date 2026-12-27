@@ -692,6 +692,18 @@ function renderScript(content, script) {
     panel.append(node("p", review.status === "checked" ? "panel-intro" : "review-banner", review.message));
     if (review.model) panel.append(node("p", "panel-intro", "Reviewed by " + review.model + " using saved excerpts. Quotes are checked locally. The model can still misinterpret them."));
     const evidence = disclosure("Sections with matching excerpts");
+    const corrections = review.applied_corrections || [];
+    if (corrections.length) {
+      const changes = disclosure(`Rechecked edits (${corrections.length})`);
+      for (const edit of corrections) {
+        const card = node("article", "claim-card");
+        card.append(node("strong", "", `Scene ${edit.scene_id} · ${edit.field}`));
+        card.append(node("p", "claim-text", "Before: " + edit.before));
+        card.append(node("p", "claim-text", "After: " + edit.after));
+        changes.append(card);
+      }
+      panel.append(changes);
+    }
     const findings = review.findings || [];
     for (const finding of findings) {
       const title = finding.scene_id ? "Scene " + finding.scene_id : "Title, hook and thumbnails";

@@ -230,6 +230,65 @@ class ScriptGenerationTests(unittest.TestCase):
         self.assertTrue(script["fact_check_required"])
         self.assertEqual(script["editorial_review"]["status"], "unavailable")
 
+    def _run_corrections(self, replacement="15%", failure=None, before="25%"):
+        source = {"url": "https://example.org/filing", "text": "Revenue grew by 15%."}
+        citation = {"fact_ref": "fact_1", "source_id": 0, "quote": source["text"]}
+        body = body_payload(self.hook)
+        findings = [{"scene_id": i, "verdict": "contradicted", "reason": "Check revenue",
+                     "citations": [citation]} for i in range(11)]
+        edits = []
+        for sid in (6, 7, 8):
+            scene = body["scenes"][sid - 1]
+            scene["narration"] += " Revenue grew by 25%."
+            edits.append(dict(scene_id=sid, field="narration", before=before, after=replacement))
+        # Never edit a scene without a matching original quotation.
+        findings[8]["citations"] = []
+        rechecked = [dict(findings[6], verdict="supported"), dict(findings[7], verdict="uncertain")]
+        responses = [SimpleNamespace(text=json.dumps(item)) for item in (
+            package_payload(self.hook), body, {"findings": findings, "corrections": edits},
+        )]
+        responses.append(failure or SimpleNamespace(text=json.dumps({"findings": rechecked})))
+        with patch("yt_tier1_engine.script_gen.research_excerpts", return_value=[source]), \
+                patch("yt_tier1_engine.script_gen.genai.Client") as factory:
+            generate = factory.return_value.models.generate_content
+            generate.side_effect = responses
+            artifact = json.loads(self._prepare().read_text(encoding="utf8"))
+            self.assertEqual(list_videos(self.database_path)[0].status, "PACKAGED")
+            return artifact, generate
+
+    def test_corrections_accept_only_rechecked_scenes(self):
+        script, generate = self._run_corrections()
+        self.assertEqual(generate.call_count, 4)
+        prompt = generate.call_args.kwargs["contents"]
+        self.assertNotIn("scene8word", prompt)
+        self.assertNotIn("25%", prompt)
+        self.assertTrue(script["scenes"][5]["narration"].endswith("15%."))
+        for index in (6, 7):
+            self.assertTrue(script["scenes"][index]["narration"].endswith("25%."))
+        review = script["editorial_review"]
+        self.assertEqual([c["scene_id"] for c in review["applied_corrections"]], [6])
+        self.assertEqual(review["findings"][6]["verdict"], "supported")
+        self.assertEqual(review["findings"][7]["verdict"], "contradicted")
+        self.assertTrue(script["fact_check_required"])
+
+    def test_bad_units_override_second_reviewer(self):
+        script, generate = self._run_corrections(replacement="15 percentage points")
+        self.assertEqual(generate.call_count, 4)
+        self.assertFalse(script["editorial_review"]["applied_corrections"])
+        self.assertTrue(script["scenes"][5]["narration"].endswith("25%."))
+
+    def test_invalid_span_spends_no_recheck_request(self):
+        script, generate = self._run_corrections(before="not in this scene")
+        self.assertEqual(generate.call_count, 3)
+        self.assertFalse(script["editorial_review"]["applied_corrections"])
+
+    def test_recheck_failure_preserves_original_flags(self):
+        script, generate = self._run_corrections(failure=TimeoutError())
+        self.assertEqual(generate.call_count, 4)
+        self.assertEqual(script["editorial_review"]["findings"][6]["verdict"], "contradicted")
+        self.assertTrue(script["scenes"][5]["narration"].endswith("25%."))
+        self.assertIn("Correction checks failed", script["adjustments"][-1])
+
     def _replace_dossier(self, dossier: dict) -> None:
         connection = sqlite3.connect(self.database_path)
         try:

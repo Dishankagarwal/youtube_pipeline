@@ -72,7 +72,9 @@ approval, or revenue.
 - `prepare --video-id <id>` resumes through Gate 1 using validated SQLite
   checkpoints for packaging, script body and review. Allow single-source drafts
   with manual verification. With excerpts, `models.reviewer` gets one attempt
-  to check packaging and scenes. Validate citations and figures locally.
+  to check packaging and scenes. With `models.auto_correct`, batch proposed
+  changes to flagged scene text into one recheck. Validate citations and figures
+  locally, retain failed originals and record accepted before/after spans.
   Missing or failed review requires manual checks. Never auto-approve either gate.
 - Script generation uses a packaging pass followed by a dossier-grounded body
   pass, persists `script.json` and advances `RESEARCHED` -> `PACKAGED`.

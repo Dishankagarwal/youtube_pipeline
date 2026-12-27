@@ -37,7 +37,10 @@ from yt_tier1_engine.gemini_models import (
 from yt_tier1_engine.gemini_schema import gemini_json_schema
 from yt_tier1_engine.ingest import load_config
 from yt_tier1_engine.research import EvidenceClaim, ResearchDossier, research_video
-from yt_tier1_engine.review import EditorialReview, ReviewResponse, check_review, review_items, review_prompt
+from yt_tier1_engine.review import (
+    CORRECTION_INSTRUCTIONS, Correction, EditorialReview, ReviewResponse,
+    ReviewWithCorrections, check_review, review_items, review_prompt, summarize_review,
+)
 
 FORMAT_STYLES = ("case_study", "chronological", "comparison")
 CUSTOM_VISUAL_TYPES = {"custom_chart", "callout_card", "primary_doc"}
@@ -617,6 +620,91 @@ def _body_prompt(
     )
 
 
+def _propose_scene_changes(
+    body: BodyPass, review: EditorialReview, corrections: list[Correction], hook: str,
+) -> dict[int, tuple[GeneratedScene, list[Correction]]]:
+    """Apply exact, non-overlapping edits against the original scene only."""
+    fields = {"headline": "on_screen_text", "takeaway": "key_takeaway", "narration": "narration"}
+    candidates = {}
+    for finding in review.findings:
+        sid = finding.scene_id
+        if not sid or finding.verdict == "supported" or not finding.citations:
+            continue
+        edits = [edit for edit in corrections if edit.scene_id == sid]
+        if not edits:
+            continue
+        data = body.scenes[sid - 1].model_dump()
+        try:
+            for field, key in fields.items():
+                original = data[key]
+                spans = []
+                for edit in edits:
+                    if edit.field != field:
+                        continue
+                    if (not edit.before.strip() or not edit.after.strip() or edit.before == edit.after
+                            or original.count(edit.before) != 1 or re.search(r"https?://|www\.", edit.after, re.I)):
+                        raise ValueError("Invalid correction")
+                    start = original.index(edit.before)
+                    spans.append((start, start + len(edit.before), edit.after))
+                boundary = len(original)
+                for start, end, replacement in sorted(spans, reverse=True):
+                    if end > boundary:
+                        raise ValueError("Overlapping corrections")
+                    data[key] = data[key][:start] + replacement + data[key][end:]
+                    boundary = start
+            candidate = GeneratedScene.model_validate(data)
+            if sid != 1 or candidate.narration.startswith(hook):
+                candidates[sid] = candidate, edits
+        except ValueError:
+            continue
+    return candidates
+
+
+def _recheck_corrections(
+    artifact: ScriptArtifact, body: BodyPass, package: PackagingPass, corrections: list[Correction],
+    *, build: Callable[[BodyPass], ScriptArtifact], client: Any, database_path: str | Path,
+    resolved_video_id: int, claim_catalog: dict, excerpts: list[dict], reviewer: str,
+    report: Callable[[int, str], None],
+) -> ScriptArtifact:
+    review = artifact.editorial_review
+    if review is None:
+        return artifact
+    candidates = _propose_scene_changes(body, review, corrections, package.hook_30s_text)
+    if not candidates:
+        return artifact
+    report(92, "Rechecking proposed corrections against original sources")
+    draft = body.model_copy(deep=True)
+    for sid, (scene, _) in candidates.items():
+        draft.scenes[sid - 1] = scene
+    proposed = build(draft)
+    revised = review_items(proposed.model_dump(mode="json"), package.hook_fact_ref, claim_catalog)
+    changed = [item for item in revised if item["scene_id"] in candidates]
+    verified = {}
+
+    def recheck(response: ReviewResponse) -> None:
+        checked = check_review(response, changed, claim_catalog, excerpts, reviewer)
+        verified.update({f.scene_id: f for f in checked.findings if f.verdict == "supported"})
+
+    _structured_response(
+        client, model_chain=(reviewer,), database_path=database_path, video_id=resolved_video_id,
+        prompt=review_prompt(changed, claim_catalog, excerpts), response_model=ReviewResponse,
+        task="correction review", report=report, progress=93, single_attempt=True, validate=recheck,
+    )
+    if not verified:
+        return artifact
+    for sid in candidates.keys() - verified.keys():
+        draft.scenes[sid - 1] = body.scenes[sid - 1]
+    final = build(draft)
+    final.adjustments = artifact.adjustments
+    final.editorial_review = summarize_review(
+        [verified.get(f.scene_id, f) for f in review.findings], reviewer, review.source_urls,
+    )
+    final.editorial_review.applied_corrections = [
+        edit for sid in verified for edit in candidates[sid][1]
+    ]
+    return final
+
+
 def prepare_video(
     *, database_path: str | Path, video_id: int, config_path: str | Path,
     api_key: str | None, output_dir: str | Path,
@@ -708,32 +796,49 @@ def generate_script(
             validate=validate_body,
         )
         report(84, "Checking scene order, claims, and visual structure")
-        artifact = _build_script_artifact(
-            video_id=resolved_video_id, dossier=dossier, package=package, body=body,
-            claim_catalog=claim_catalog, claim_models=claim_models, chart_catalog=chart_catalog,
-        )
+
+        def build(draft: BodyPass) -> ScriptArtifact:
+            return _build_script_artifact(
+                video_id=resolved_video_id, dossier=dossier, package=package, body=draft,
+                claim_catalog=claim_catalog, claim_models=claim_models, chart_catalog=chart_catalog,
+            )
+
+        artifact = build(body)
         artifact.adjustments = adjustments
         report(87, "Comparing the script with saved source excerpts")
         excerpts = research_excerpts(database_path, resolved_video_id)
         reviewer = config["models"].get("reviewer")
         if reviewer and excerpts:
             items = review_items(artifact.model_dump(mode="json"), package.hook_fact_ref, claim_catalog)
+            correct = config["models"].get("auto_correct") is True
+            review_errors = (genai.errors.APIError, HTTPError, ValueError, RuntimeError, OSError)
             try:
                 def validate_review(result: ReviewResponse) -> None:
                     artifact.editorial_review = check_review(result, items, claim_catalog, excerpts, reviewer)
 
-                _structured_response(
+                result = _structured_response(
                     client, model_chain=(reviewer,), database_path=database_path, video_id=resolved_video_id,
-                    prompt=review_prompt(items, claim_catalog, excerpts), response_model=ReviewResponse,
+                    prompt=(CORRECTION_INSTRUCTIONS if correct else "") + review_prompt(items, claim_catalog, excerpts),
+                    response_model=ReviewWithCorrections if correct else ReviewResponse,
                     task="script review", report=report, progress=90, single_attempt=True, validate=validate_review,
                 )
-            except (genai.errors.APIError, HTTPError, ValueError, RuntimeError, OSError) as error:
+            except review_errors as error:
                 reason = "Daily request limit reached." if "Daily Gemini limit" in str(error) else (
                     "The review request failed or returned incomplete evidence."
                 )
                 artifact.editorial_review = EditorialReview(
                     status="unavailable", message=reason + " Check all claims manually.",
                 )
+            else:
+                if isinstance(result, ReviewWithCorrections) and result.corrections:
+                    try:
+                        artifact = _recheck_corrections(
+                            artifact, body, package, result.corrections, build=build, client=client,
+                            database_path=database_path, resolved_video_id=resolved_video_id,
+                            claim_catalog=claim_catalog, excerpts=excerpts, reviewer=reviewer, report=report,
+                        )
+                    except review_errors:
+                        artifact.adjustments.append("Correction checks failed. Original text and flags retained.")
         else:
             artifact.editorial_review = EditorialReview(
                 status="unavailable", message=(

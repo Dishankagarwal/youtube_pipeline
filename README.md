@@ -106,11 +106,14 @@ It allows single-source drafts and keeps their warnings. Retry with the same ID
 to resume from saved research. SQLite checkpoints reuse validated packaging,
 body and review responses when the prompt, schema and model settings match.
 
-With saved article excerpts the reviewer uses at most one extra Gemini request
-per attempt. It receives the excerpts and script, checks packaging and scenes,
-and suggests corrections. Local checks flag missing quotes and mismatched
-figures. Matching text does not guarantee a correct interpretation. Open
-**Review script** to inspect flags and citations before approving.
+With saved article excerpts the reviewer uses one Gemini request to check the
+script and packaging and propose small factual edits. Flagged scenes with
+matching quotes and valid edits get at most one additional request together.
+The same model sees the revised scenes and evidence without the first verdict.
+Only supported revisions that pass local checks replace the original wording.
+Open **Review script** to inspect unresolved flags, citations and **Rechecked edits**.
+Matching text does not guarantee a correct interpretation. Set
+`models.auto_correct: false` to keep the initial review only.
 Older dossiers without excerpts, summary-only drafts and reviewer failures
 require manual verification. Set `models.reviewer` to `null` in
 `config/niche_config.yaml` to skip the extra request.

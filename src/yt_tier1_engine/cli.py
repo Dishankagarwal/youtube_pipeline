@@ -195,6 +195,8 @@ def main(argv: list[str] | None = None) -> int:
             review = ScriptArtifact.model_validate_json(script_path.read_bytes()).editorial_review if script_path.is_file() else None
             if review:
                 print(review.message)
+                if review.applied_corrections:
+                    print(f"Applied {len(review.applied_corrections)} rechecked edits. See script.json for details.")
                 for item in review.findings:
                     if item.verdict != "supported":
                         label = f"Scene {item.scene_id}" if item.scene_id else "Packaging"
