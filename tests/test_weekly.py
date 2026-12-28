@@ -1,0 +1,166 @@
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+import io
+import zipfile
+
+import pytest
+
+from yt_tier1_engine import weekly, db, vault
+
+
+def test_week_and_dst():
+    now = datetime.fromisoformat("2027-03-06T00:00:00+00:00")
+    assert [d.hour for d in weekly.slots(now)] == [16, 22, 22]
+    assert list(weekly.slots(now)) == list(weekly.slots(now + timedelta(days=4)))
+    assert [d.hour for d in weekly.slots(now + timedelta(days=7))] == [15, 21, 21]
+
+
+@pytest.fixture
+def batch(tmp_path, monkeypatch):
+    database = tmp_path / "test.db"
+    db.initialize_database(database)
+    for i in range(5):
+        _, vid = db.create_topic_video(database, f"Story {i}", f"https://example.org/{i}",
+                                       tier1_relevance_score=8)
+        if i:
+            with db._connect(database) as con:
+                con.execute("INSERT INTO audience_briefs VALUES (?, '{}')", (vid,))
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(weekly, "slots", lambda _: [now + timedelta(days=i) for i in (1, 3, 5)])
+    monkeypatch.setenv("TTS_PROVIDER", "kokoro")
+    monkeypatch.delenv("STORYFOUNDRY_VAULT_REPO", raising=False)
+    monkeypatch.delenv("STORYFOUNDRY_VAULT_TOKEN", raising=False)
+    service = MagicMock()
+    monkeypatch.setattr(weekly, "_connect_channel", lambda: (service, "channel"))
+    videos = service.videos.return_value
+    videos.list.return_value.execute.return_value = {"items": [
+        {"status": {"privacyStatus": "private", "uploadStatus": "processed"},
+         "snippet": {"channelId": "channel", "title": "A technology story", "tags": ["A technology story"]}}]}
+    service.captions.return_value.list.return_value.execute.return_value = {
+        "items": [{"snippet": {"language": "en", "status": "serving"}}]}
+    videos.update.side_effect = lambda part, body: SimpleNamespace(execute=lambda: body)
+    script = MagicMock(selected_title="A technology story", originality_checks=[], packaging_checks=[])
+    script.scenes = [MagicMock(scene_id=1)]
+    script.editorial_review.status = "checked"
+    script.editorial_review.findings = [SimpleNamespace(scene_id=i, verdict="supported") for i in (0, 1)]
+    monkeypatch.setattr(weekly.script_gen.ScriptArtifact, "model_validate_json", lambda _: script)
+
+    def prepare(video_id, **kwargs):
+        with db._connect(database) as con:
+            con.execute("UPDATE videos SET status='PACKAGED' WHERE id=?", (video_id,))
+
+    def upload(database, vid, **kwargs):
+        assert kwargs["require_attachments"] and kwargs["service"] is service
+        return db.record_uploaded_video(database, vid, f"youtube{vid}")
+
+    monkeypatch.setattr(weekly.script_gen, "prepare_video", prepare)
+    monkeypatch.setattr(weekly.render, "build_approved_video",
+                        lambda video_id, **kw: db.transition_video(database, video_id, "RENDERED"))
+    monkeypatch.setattr(weekly.render, "_verify_outputs", MagicMock())
+    monkeypatch.setattr(weekly.upload_yt, "_chapters", MagicMock(return_value=["Chapter"]))
+    monkeypatch.setattr(weekly.upload_yt, "build_upload_plan", MagicMock())
+    monkeypatch.setattr(weekly.upload_yt, "upload_video", MagicMock(side_effect=upload))
+    return database, service, script
+
+
+def test_once_per_slot(batch, tmp_path):
+    database, service, _ = batch
+    for _ in range(2):
+        assert weekly.run_weekly(database, None, tmp_path)["backup"] == "GitHub backup off"
+    assert weekly.upload_yt.upload_video.call_count == 3
+    calls = service.videos.return_value.update.call_args_list
+    assert len(calls) == 3
+    for row, call in zip(weekly.overview(database), calls):
+        status = call.kwargs["body"]["status"]
+        assert status["privacyStatus"] == "private" and status["publishAt"] == row["slot"]
+        assert status["containsSyntheticMedia"] and not status["selfDeclaredMadeForKids"]
+        assert row["phase"] == "scheduled" and row["video_id"] != 1
+
+
+def test_unsupported_held(batch, tmp_path):
+    database, _, script = batch
+    script.editorial_review.findings[0].verdict = "uncertain"
+    with pytest.raises(RuntimeError, match="eligible"):
+        weekly.run_weekly(database, None, tmp_path)
+    weekly.upload_yt.upload_video.assert_not_called()
+    assert len(weekly._candidates(database)) == 1
+
+
+def test_processing_resume(batch, tmp_path):
+    database, service, _ = batch
+    videos = service.videos.return_value
+    videos.list.return_value.execute.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        weekly.run_weekly(database, None, tmp_path)
+    videos.list.return_value.execute.side_effect = None
+    weekly.run_weekly(database, None, tmp_path)
+    assert weekly.upload_yt.upload_video.call_count == 3
+
+
+def test_uncertain_upload_never_repeated(batch, tmp_path):
+    database, _, _ = batch
+    weekly.upload_yt.upload_video.side_effect = TimeoutError
+    with pytest.raises(TimeoutError):
+        weekly.run_weekly(database, None, tmp_path)
+    with pytest.raises(RuntimeError, match="unconfirmed"):
+        weekly.run_weekly(database, None, tmp_path)
+    assert weekly.upload_yt.upload_video.call_count == 1
+
+
+def test_no_late_release(batch):
+    _, service, _ = batch
+    with pytest.raises(RuntimeError, match="past"):
+        weekly._schedule(service, "channel", "x", "2000-01-01T11:00:00Z", "A technology story")
+    service.videos.return_value.update.assert_not_called()
+
+
+def test_vault_allowlist(tmp_path, monkeypatch):
+    folder = tmp_path / "1"
+    folder.mkdir()
+    for name in (".env", "final.mp4", "captions.srt", "thumbnail_1.png", "thumbnail_2.png", "thumbnail_3.png"):
+        (folder / name).write_text("example")
+    monkeypatch.setattr(db, "get_script_package", lambda *a: "{}")
+    monkeypatch.setattr(db, "get_asset_licenses", lambda *a: [])
+    data = vault._archive(None, tmp_path, [{"video_id": 1, "phase": "scheduled"}])
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert set(archive.namelist()) == {"schedule.json", "1/script.json", "1/credits.json", "1/captions.srt",
+                                          "1/thumbnail_1.png", "1/thumbnail_2.png", "1/thumbnail_3.png"}
+
+
+def test_discovery_once_when_inventory_empty(batch, tmp_path, monkeypatch):
+    database, _, _ = batch
+    original = weekly._candidates(database)
+    monkeypatch.setattr(weekly, "_candidates", MagicMock(side_effect=[[], original]))
+    discover = MagicMock()
+    monkeypatch.setattr(weekly, "ingest_topics", discover)
+    weekly.run_weekly(database, None, tmp_path)
+    discover.assert_called_once()
+    assert len(db.uploaded_videos(database)) == 3
+
+
+def test_private_snapshot_put(monkeypatch):
+    from urllib.error import HTTPError
+    monkeypatch.setenv("STORYFOUNDRY_VAULT_REPO", "owner/repo")
+    monkeypatch.setenv("STORYFOUNDRY_VAULT_TOKEN", "fake")
+    monkeypatch.setattr(vault, "_archive", lambda *a: b"snapshot")
+    request = MagicMock(side_effect=[
+        io.BytesIO(b'{"private":true,"full_name":"owner/repo"}'),
+        HTTPError("url", 404, "missing", {}, None),
+        io.BytesIO(b'{}'),
+    ])
+    monkeypatch.setattr(vault.urllib.request, "urlopen", request)
+    assert "saved" in vault.backup(None, None, [{"slot": "2027-01-03"}])
+    put = request.call_args.args[0]
+    assert put.method == "PUT"
+    assert put.full_url.startswith("https://api.github.com/repos/owner/repo/contents/weekly/2027-01-03-")
+
+
+def test_public_backup_refused(monkeypatch):
+    monkeypatch.setenv("STORYFOUNDRY_VAULT_REPO", "owner/repo")
+    monkeypatch.setenv("STORYFOUNDRY_VAULT_TOKEN", "fake")
+    request = MagicMock()
+    request.return_value.__enter__.return_value = io.BytesIO(b'{"private":false}')
+    monkeypatch.setattr(vault.urllib.request, "urlopen", request)
+    assert "refused" in vault.backup(None, None, [])
+    assert request.call_count == 1

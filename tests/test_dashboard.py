@@ -402,6 +402,20 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(job["status"], "succeeded")
         self.assertTrue(feedback.call_args.kwargs["refresh"])
 
+    @patch("yt_tier1_engine.dashboard.weekly.run_weekly")
+    def test_weekly_requires_explicit_local_request(self, run):
+        endpoint = "/api/actions/weekly"
+        run.return_value = {"held": [], "backup": "off"}
+        payload = {"schedule": True}
+        self.assertEqual(self._request(endpoint, method="POST", payload=payload, local_origin=False)[0], 403)
+        self.assertEqual(self._request(endpoint, method="POST", payload={})[0], 400)
+        self.assertEqual(self._request(endpoint, method="POST", payload=payload)[0], 400)
+        payload["week"] = self._request("/api/overview")[1]["weekly"][0]["slot"]
+        run.assert_not_called()
+        status, data, _ = self._request(endpoint, method="POST", payload=payload)
+        self.assertEqual(status, 202)
+        self.assertFalse(data["job"]["retryable"])
+
     def test_manual_topic_duplicate_is_reported_as_conflict(self) -> None:
         status, response, _ = self._request(
             "/api/topics",

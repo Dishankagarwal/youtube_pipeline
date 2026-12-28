@@ -1,8 +1,47 @@
 # YouTube Tier-1 Engine
 
 A semi-automated workflow for producing researched, original long-form technology
-and corporate case-study videos. Human review remains mandatory before rendering
-and before any video is scheduled for publication.
+and corporate case-study videos. Manual production retains both human review gates.
+Weekly production is an explicit opt-in to automated checks and public scheduling.
+
+## Saturday production
+
+Start the local dashboard with `python -m yt_tier1_engine dashboard`. In Discover,
+choose **Produce & schedule** once. This authorizes private uploads to StoryFoundry
+and subsequent public releases. The week resets on Saturday in India. Sunday at
+11 am and Tuesday and Thursday at 5 pm follow New York daylight saving time.
+Missed slots close. Midweek starts fill the remaining slots only.
+
+Use the existing Gemini key, YouTube OAuth with caption access, local Kokoro
+(`TTS_PROVIDER=kokoro`), FFmpeg and the normal rendering setup. Keep the computer
+powered and online through scheduling. Windows requests idle sleep prevention
+while the job runs. Closing the lid or stopping the server can interrupt it.
+
+The worker selects scored audience briefs, discovers more when needed and uses
+the existing model fallback and usage controls. It requires supported reviewer
+findings for packaging and every scene, checks originality, streams, thumbnail
+files and caption alignment, and allows single-source claims checked against
+excerpts. Automated checks can still miss errors. Use the manual path for
+anything requiring human review or different audience or disclosure settings.
+Weekly uploads declare general audience and synthetic media.
+
+Check the panel for each slot. Resume after a transient failure or delayed YouTube
+processing. Three review holds end a run. If an upload is unconfirmed, inspect
+Studio manually before taking further action. An uncertain upload stays blocked
+to prevent duplicates. The SQLite schedule records the last confirmed state and
+does not track subsequent manual edits in Studio.
+
+### Optional private GitHub backup
+
+Create a private repository initialized with a README. Set
+`STORYFOUNDRY_VAULT_REPO=owner/storyfoundry-vault` and
+`STORYFOUNDRY_VAULT_TOKEN` in the local ignored `.env`. Use a fine-grained
+token with Contents read/write for that repository alone. Restart the dashboard.
+On batch completion, the laptop checks repository visibility and saves a ZIP
+under `weekly/` containing the schedule, scripts with sources, credits, SRTs
+and thumbnails. No MP4, raw database or OAuth files are backed up. Local files
+remain in place. YouTube handles release independently of backup success.
+GitHub Actions runs software tests on push, pull request or manual dispatch.
 
 ## MVP scope
 

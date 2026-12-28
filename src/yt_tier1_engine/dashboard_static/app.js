@@ -163,6 +163,7 @@ function renderStepNavigation() {
   $("#queue-title").firstChild.textContent = content.queueTitle + " ";
   $("#queue-guide").replaceChildren(node("span", "guide-dot"), document.createTextNode(content.queueGuide));
   $("#hero-banner").hidden = state.activeStep !== "discover";
+  $("#weekly").hidden = state.activeStep !== "discover";
   $("#metrics").hidden = state.activeStep !== "discover";
   $("#add-panel").hidden = state.activeStep !== "discover";
   $("#step-content").setAttribute("aria-labelledby", `step-${state.activeStep}`);
@@ -316,11 +317,48 @@ function updateCredentials(credentials) {
   $("#connection-count").textContent = `${configuredCount} ready`;
 }
 
+$("#weekly-start").onclick = async () => {
+  $("#weekly-start").disabled = true;
+  try {
+    await request("/api/actions/weekly", {
+      method: "POST", body: JSON.stringify({schedule: true, week: $("#weekly-start").dataset.week}),
+    });
+  } catch (error) {
+    showToast(error.message, true);
+  }
+  await loadOverview();
+};
+
+function renderWeekly(rows, jobs) {
+  const job = jobs.find(j => j.operation === "weekly");
+  const active = ["queued", "running"].includes(job?.status);
+  const format = new Intl.DateTimeFormat("en-US", {
+    weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    timeZone: "America/New_York", timeZoneName: "short",
+  });
+  $("#weekly-slots").replaceChildren(...rows.map(row => {
+    const card = node("div");
+    card.append(node("strong", "", format.format(new Date(row.slot))),
+      document.createTextNode((row.video_id ? "#" + row.video_id + " · " : "") + row.phase));
+    return card;
+  }));
+  const left = rows.filter(r => !["scheduled", "closed"].includes(r.phase));
+  const button = $("#weekly-start");
+  button.dataset.week = rows[0].slot;
+  button.disabled = active || !left.length;
+  button.textContent = active ? "Production running" : !left.length ? "Week complete" :
+    left.some(r => r.video_id) ? "Resume & schedule" : "Produce & schedule " + left.length;
+  $("#weekly-progress").textContent = active ? (job.progress || 0) + "% · " + job.progress_message :
+    job?.error || (job?.result?.backup || "") +
+    (job?.result?.held?.length ? " · Held for review " + job.result.held.join(", ") : "");
+}
+
 async function loadOverview() {
   try {
     const data = await request("/api/overview");
     state.videos = data.videos;
     state.counts = data.counts;
+    renderWeekly(data.weekly, data.jobs);
     $("#metric-total").textContent = data.total;
     $("#metric-discovered").textContent = data.counts.DISCOVERED || 0;
     $("#metric-researched").textContent = data.counts.RESEARCHED || 0;

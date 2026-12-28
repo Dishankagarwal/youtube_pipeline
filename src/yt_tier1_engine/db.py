@@ -214,6 +214,14 @@ def initialize_database(database_path: str | Path) -> None:
             )
         """)
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS weekly_production (
+                video_id INTEGER PRIMARY KEY REFERENCES videos(id),
+                slot TEXT UNIQUE,
+                phase TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS audience_briefs (
                 video_id INTEGER PRIMARY KEY REFERENCES videos(id),
                 brief_json TEXT NOT NULL

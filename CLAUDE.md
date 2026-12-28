@@ -1,5 +1,14 @@
 # Project context and development log
 
+## Weekly production
+
+The Discover panel now has a separate opt-in weekly action. It authorizes
+automatic evidence and media gates plus scheduled public release for eligible
+StoryFoundry projects. Manual paths retain human gates. See README for timing
+and recovery. SQLite weekly_production reserves slots before work. Never reset
+an ambiguous uploading phase without checking Studio. The local worker owns
+production and optional private vault backups. GitHub Actions runs CI only.
+
 This file is the durable handoff for work on the YouTube Tier-1 Engine. Update it
 when project scope, implementation status, design decisions, or validation results
 change.

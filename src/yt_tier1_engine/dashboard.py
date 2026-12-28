@@ -41,6 +41,7 @@ from yt_tier1_engine.script_gen import generate_script, prepare_video
 from yt_tier1_engine.upload_yt import _prepare_metadata, youtube_credential_paths
 from yt_tier1_engine.usage import set_daily_limit, usage_summary
 from yt_tier1_engine.analytics_loop import saved_performance, write_feedback
+from yt_tier1_engine import weekly
 from yt_tier1_engine.packaging_judge import packaging_checks
 from yt_tier1_engine.validation import validate_topic
 
@@ -111,7 +112,7 @@ class JobManager:
                 "operation": operation,
                 "video_id": video_id,
                 "retry_of": retry_of,
-                "retryable": True,
+                "retryable": operation != "weekly",
                 "status": "queued",
                 "progress": None,
                 "progress_message": "Queued",
@@ -316,6 +317,7 @@ def _overview(state: DashboardState) -> dict[str, Any]:
         "videos": [video._asdict() for video in videos],
         "counts": counts,
         "total": len(videos),
+        "weekly": weekly.overview(state.database_path),
         "credentials": {
             "gemini": bool(os.environ.get("GEMINI_API_KEY")),
             "youtube": bool(os.environ.get("YOUTUBE_API_KEY")),
@@ -581,6 +583,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.headers.get("Origin") != expected_origin
             or self.headers.get("X-Requested-With") != WRITE_HEADER
         ):
+            # Closing with unread POST bytes can reset the socket on Windows
+            # before the caller receives the 403. Discard without parsing.
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if 0 < length <= MAX_REQUEST_BYTES:
+                    self.connection.settimeout(1)
+                    self.rfile.read(length)
+            except (ValueError, OSError):
+                pass
             self._send_json(403, {"error": "Local dashboard origin required."})
             return False
         return True
@@ -684,6 +695,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     raise ValueError("Missing daily limit.")
                 set_daily_limit(self.state.database_path, payload["daily_limit"])
                 self._send_json(200, usage_summary(self.state.database_path))
+                return
+            if path == "/api/actions/weekly":
+                if payload.get("schedule") is not True:
+                    raise ValueError("Explicit weekly scheduling authorization required.")
+                week = weekly.overview(self.state.database_path)[0]["slot"]
+                if payload.get("week") != week:
+                    raise ValueError("Refresh the dashboard to confirm this week's release times.")
+
+                def produce(progress=None):
+                    return weekly.run_weekly(self.state.database_path, self.state.config_path,
+                                             self.state.output_dir, progress, week=week)
+
+                job = self.state.jobs.submit("weekly", None, produce, progress_action=produce)
+                self._send_json(202, {"job": job})
                 return
             if path == "/api/actions/analytics":
                 database = self.state.database_path
