@@ -285,22 +285,28 @@ def upload_video(
     output_dir: str | Path = "data/runs",
     privacy: str = "private",
     dry_run: bool = False,
+    service: Any = None,
+    tags: list[str] | None = None,
+    require_attachments: bool = False,
 ) -> str | UploadPlan:
     plan = build_upload_plan(database_path, video_id, output_dir=output_dir, privacy=privacy)
     if dry_run:
         return plan
-    credentials = youtube_credentials(captions=plan.captions_path is not None)
     try:
         from googleapiclient.discovery import build
         from googleapiclient.http import MediaFileUpload
     except ImportError as error:
         raise RuntimeError("Install YouTube support with: pip install .[youtube]") from error
-    service = build("youtube", "v3", credentials=credentials)
+    if service is None:
+        credentials = youtube_credentials(captions=plan.captions_path is not None)
+        service = build("youtube", "v3", credentials=credentials)
+    if require_attachments and not (plan.thumbnail_path and plan.captions_path):
+        raise ValueError("Weekly uploads require a thumbnail and captions.")
     body = {
         "snippet": {
             "title": plan.metadata.title,
             "description": plan.metadata.description,
-            "tags": list(plan.metadata.tags),
+            "tags": tags or list(plan.metadata.tags),
             "categoryId": plan.metadata.category_id,
             "defaultLanguage": plan.metadata.default_language,
             "defaultAudioLanguage": plan.metadata.default_audio_language,
@@ -337,6 +343,8 @@ def upload_video(
                     media_body=MediaFileUpload(str(path), mimetype="application/octet-stream"),
                 ).execute()
         except Exception as error:
+            if require_attachments:
+                raise RuntimeError(f"Private upload saved. Check {name} in Studio.") from error
             status = getattr(getattr(error, "resp", None), "status", None)
             reason = f"HTTP {status}" if status else type(error).__name__
             logging.getLogger(__name__).warning(

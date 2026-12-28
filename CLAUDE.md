@@ -1,5 +1,19 @@
 # Project context and development log
 
+## Weekly production
+
+The Discover panel now has a separate opt-in weekly action. It authorizes
+automatic evidence and media gates plus scheduled public release for eligible
+StoryFoundry projects. Manual paths retain human gates. See README for timing
+and recovery. SQLite weekly_production reserves slots before work. Never reset
+an ambiguous uploading phase without checking Studio. The local worker owns
+production and optional private vault backups. GitHub Actions runs CI only.
+
+Weekly maintenance refreshes 28-day analytics before scripting. After a successful
+vault backup, it verifies local masters and processed StoryFoundry uploads before
+removing generated segments and byte-identical staging copies. Keep final videos
+and source assets. See maintenance.py and tests/test_maintenance.py.
+
 This file is the durable handoff for work on the YouTube Tier-1 Engine. Update it
 when project scope, implementation status, design decisions, or validation results
 change.
@@ -59,7 +73,7 @@ approval, or revenue.
   up to three times before failover; 503 / `UNAVAILABLE` errors retry once and
   then fail over to the next configured model. Other API errors remain explicit.
 - Research first uses Gemini Google Search grounding with bounded quota retries
-  and configured model failover. If grounding quota is exhausted, it extracts the
+  and configured model failover. On exhausted 429 or 503 responses it extracts the
   topic's primary source with browser headers and trafilatura, then retries
   dossier generation using `models.direct_research` without search tools. If that URL is
   blocked, an RSS title/summary-only draft is permitted and all evidence is
@@ -67,8 +81,21 @@ approval, or revenue.
 - Pydantic validates claim-level source/corroboration/uncertainty fields locally.
   Dossier citations are checked against fetched or grounding-metadata URLs;
   unsupported URLs abort without advancing state.
-- Successful research persists a JSON dossier and advances its video to
-  `RESEARCHED` atomically.
+- Successful research saves the dossier and extracted article excerpts and
+  advances its video to `RESEARCHED` atomically. Exclude RSS blurbs from review.
+- Automatic topic selection requires a 7/10 score, matching market (US/GB/CA/AU),
+  audience rationale and original angle. Store these in `audience_briefs` as
+  unverified suggestions. Never turn a country preference into a factual claim.
+  Compare new narration with source text, preceding scenes and 30 recent scripts
+  for 16-word matches. Gate 1 warnings are advisory. Both numbers are local
+  editorial choices. Reporting separates unknown geography from known views.
+- `prepare --video-id <id>` resumes through Gate 1 using validated SQLite
+  checkpoints for packaging, script body and review. Allow single-source drafts
+  with manual verification. With excerpts, `models.reviewer` gets one attempt
+  to check packaging and scenes. With `models.auto_correct`, batch proposed
+  changes to flagged scene text into one recheck. Validate citations and figures
+  locally, retain failed originals and record accepted before/after spans.
+  Missing or failed review requires manual checks. Never auto-approve either gate.
 - Script generation uses a packaging pass followed by a dossier-grounded body
   pass, persists `script.json` and advances `RESEARCHED` -> `PACKAGED`.
 - Script scenes cite dossier claim references; chart specs and description
@@ -135,6 +162,14 @@ approval, or revenue.
   remain visible, and source attribution sits at the upper-right.
 - Gate 2 approval and optional YouTube uploads precede weekly analytics.
   Run `analytics --days 28` to refresh `data/weekly_feedback.md` for future drafts.
+  Add `--refresh` or click **Video → Refresh YouTube data** on an upload to
+  also cache lifetime counts, windowed watch data, traffic sources and the
+  approximate 30-second retention ratio in `data/youtube_performance.json`.
+  Never treat missing Analytics rows as zero engagement. The 100-view floor
+  for suggesting retention experiments is an internal sampling choice.
+- Gate 1 and video review show local title, opening and overlay checks. They
+  are advisory. Subject-specific artwork covers camera and AI titles. Commons
+  selection ranks license-eligible results using metadata word overlap.
 
 ## Development and validation
 

@@ -17,14 +17,14 @@ from pydantic import AnyHttpUrl, BaseModel, ConfigDict, Field, model_validator
 import trafilatura
 from trafilatura.settings import use_config
 
-from yt_tier1_engine.db import DiscoveredVideo, get_discovered_video, save_research_dossier
+from yt_tier1_engine.db import DiscoveredVideo, audience_brief, get_discovered_video, save_research_dossier
 from yt_tier1_engine.gemini_models import (
     configured_model_chain,
     gemini_client,
     generate_content_with_fallback,
 )
 from yt_tier1_engine.gemini_schema import gemini_json_schema
-from yt_tier1_engine.ingest import USER_AGENT, load_config
+from yt_tier1_engine.ingest import USER_AGENT, audience_instructions, load_config
 
 LOGGER = logging.getLogger(__name__)
 SUMMARY_ONLY_UNCERTAINTY_FLAG = (
@@ -361,6 +361,7 @@ def research_video(
         raise LookupError(f"Video #{video_id} is not in the DISCOVERED state.")
     video_id = topic.video_id
     config = load_config(config_path)
+    audience = audience_instructions(config, audience_brief(database_path, video_id))
     research_config = config.get("research", {})
     model_chain = configured_model_chain(
         config["models"].get("research"),
@@ -372,6 +373,7 @@ def research_video(
 
     client = None
     research_mode = "grounded"
+    summary_only = False
     grounded_sources: list[dict[str, str]] = []
     extracted_sources: list[dict[str, str]] = []
     try:
@@ -381,7 +383,7 @@ def research_video(
             grounded, _used_model = generate_content_with_fallback(
                 client,
                 model_chain=model_chain,
-                contents=_topic_research_prompt(topic),
+                contents=audience + _topic_research_prompt(topic),
                 config=types.GenerateContentConfig(
                     tools=[types.Tool(google_search=types.GoogleSearch())],
                     temperature=0.2,
@@ -390,16 +392,15 @@ def research_video(
                 database_path=database_path, video_id=video_id,
             )
         except genai.errors.APIError as error:
-            if error.code != 429 and error.status != "RESOURCE_EXHAUSTED":
+            if error.code not in (429, 503) and error.status not in ("RESOURCE_EXHAUSTED", "UNAVAILABLE"):
                 raise
             research_mode = "direct-source"
             report(42, "Grounded search unavailable; preparing the primary source")
             LOGGER.warning(
-                "Google Search grounding quota exhausted for video %s; "
+                "Google Search grounding unavailable for video %s; "
                 "falling back to direct-source research.",
                 video_id,
             )
-            summary_only = False
             try:
                 extracted_sources = _extract_grounded_text(
                     [{"url": topic.source_url, "title": topic.topic_title}],
@@ -430,7 +431,7 @@ def research_video(
                     config["models"].get("direct_research", "gemini-2.5-flash"),
                     task="direct_research",
                 ),
-                contents=_direct_source_research_prompt(
+                contents=audience + _direct_source_research_prompt(
                     topic,
                     extracted_sources,
                     summary_only=summary_only,
@@ -506,7 +507,9 @@ def research_video(
         raise RuntimeError(f"Unable to write dossier file {dossier_path}: {error}") from error
 
     try:
-        save_research_dossier(database_path, video_id, dossier_json)
+        # A feed blurb is useful context, but cannot independently verify itself.
+        save_research_dossier(database_path, video_id, dossier_json,
+                              excerpts=[] if summary_only else extracted_sources)
     except (ValueError, LookupError, sqlite3.Error):
         dossier_path.unlink(missing_ok=True)
         raise

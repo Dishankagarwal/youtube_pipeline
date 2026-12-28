@@ -369,6 +369,53 @@ class DashboardTests(unittest.TestCase):
             generate_script_mock.call_args.kwargs["allow_uncorroborated"]
         )
 
+    @patch("yt_tier1_engine.dashboard.prepare_video", return_value=Path("script.json"))
+    def test_prepare_job_and_state_guard(self, prepare):
+        endpoint = f"/api/videos/{self.video_id}/prepare"
+        status, response, _ = self._request(endpoint, method="POST", payload={})
+        self.assertEqual(status, 202)
+        for _ in range(100):
+            job = self.jobs.get(response["job"]["job_id"])
+            if job["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.01)
+        self.assertEqual(job["status"], "succeeded")
+        self.assertEqual(prepare.call_args.kwargs["video_id"], self.video_id)
+        transition_video(self.database_path, self.video_id, "RESEARCHED")
+        transition_video(self.database_path, self.video_id, "PACKAGED")
+        self.assertEqual(self._request(endpoint, method="POST", payload={})[0], 409)
+        prepare.assert_called_once()
+
+    @patch("yt_tier1_engine.dashboard.write_feedback")
+    def test_refresh_analytics_is_an_explicit_local_job(self, feedback):
+        endpoint = "/api/actions/analytics"
+        self.assertEqual(self._request(endpoint, method="POST", payload={}, local_origin=False)[0], 403)
+        feedback.assert_not_called()
+        feedback.return_value = self.database_path.with_name("weekly_feedback.md")
+        status, response, _ = self._request(endpoint, method="POST", payload={})
+        self.assertEqual(status, 202)
+        for _ in range(100):
+            job = self.jobs.get(response["job"]["job_id"])
+            if job["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.01)
+        self.assertEqual(job["status"], "succeeded")
+        self.assertTrue(feedback.call_args.kwargs["refresh"])
+
+    @patch("yt_tier1_engine.dashboard.weekly.run_weekly")
+    def test_weekly_requires_explicit_local_request(self, run):
+        endpoint = "/api/actions/weekly"
+        run.return_value = {"held": [], "backup": "off"}
+        payload = {"schedule": True}
+        self.assertEqual(self._request(endpoint, method="POST", payload=payload, local_origin=False)[0], 403)
+        self.assertEqual(self._request(endpoint, method="POST", payload={})[0], 400)
+        self.assertEqual(self._request(endpoint, method="POST", payload=payload)[0], 400)
+        payload["week"] = self._request("/api/overview")[1]["weekly"][0]["slot"]
+        run.assert_not_called()
+        status, data, _ = self._request(endpoint, method="POST", payload=payload)
+        self.assertEqual(status, 202)
+        self.assertFalse(data["job"]["retryable"])
+
     def test_manual_topic_duplicate_is_reported_as_conflict(self) -> None:
         status, response, _ = self._request(
             "/api/topics",

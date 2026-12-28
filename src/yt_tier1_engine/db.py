@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -74,6 +75,7 @@ class TopicCandidate(NamedTuple):
     raw_summary: str
     content_horizon: str
     tier1_relevance_score: int
+    audience_brief: dict | None = None
 
 
 class TTSSceneAsset(NamedTuple):
@@ -205,6 +207,33 @@ def initialize_database(database_path: str | Path) -> None:
             )
             """
         )
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS research_excerpts (
+                video_id INTEGER PRIMARY KEY REFERENCES videos(id),
+                excerpts_json TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS weekly_production (
+                video_id INTEGER PRIMARY KEY REFERENCES videos(id),
+                slot TEXT UNIQUE,
+                phase TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS audience_briefs (
+                video_id INTEGER PRIMARY KEY REFERENCES videos(id),
+                brief_json TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS draft_checkpoints (
+                video_id INTEGER NOT NULL REFERENCES videos(id),
+                stage TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL,
+                PRIMARY KEY(video_id, stage)
+            )
+        """)
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS script_packages (
@@ -416,8 +445,30 @@ def save_discovered_topics(
             if topic_video is None:
                 continue
             _, video_id = topic_video
+            if candidate.audience_brief:
+                connection.execute(
+                    "INSERT INTO audience_briefs(video_id, brief_json) VALUES (?, ?)",
+                    (video_id, json.dumps(candidate.audience_brief)),
+                )
             video_ids.append(video_id)
     return video_ids
+
+
+def audience_brief(database_path: str | Path, video_id: int) -> dict | None:
+    with _connect(database_path) as db:
+        row = db.execute("SELECT brief_json FROM audience_briefs WHERE video_id=?", (video_id,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def recent_narrations(database_path: str | Path, video_id: int) -> list[tuple[int, str]]:
+    with _connect(database_path) as db:
+        rows = db.execute(
+            "SELECT video_id, script_json FROM script_packages JOIN videos ON videos.id=video_id "
+            "WHERE video_id != ? AND videos.status NOT IN ('FAILED','REJECTED') "
+            "ORDER BY video_id DESC LIMIT 30", (video_id,),
+        ).fetchall()
+    return [(key, " ".join(scene.get("narration", "") for scene in json.loads(raw).get("scenes", [])))
+            for key, raw in rows]
 
 
 def get_discovered_video(
@@ -531,6 +582,8 @@ def save_research_dossier(
     database_path: str | Path,
     video_id: int,
     dossier_json: str,
+    *,
+    excerpts: list[dict[str, str]] | None = None,
 ) -> int:
     """Save a dossier and advance its video from DISCOVERED to RESEARCHED."""
     now = _utc_now()
@@ -553,11 +606,36 @@ def save_research_dossier(
             """,
             (video_id, dossier_json, now),
         )
+        if excerpts:
+            connection.execute(
+                "INSERT INTO research_excerpts VALUES (?, ?)", (video_id, json.dumps(excerpts)),
+            )
         connection.execute(
             "UPDATE videos SET status = 'RESEARCHED', updated_at = ? WHERE id = ?",
             (now, video_id),
         )
         return int(cursor.lastrowid)
+
+
+def research_excerpts(database_path: str | Path, video_id: int) -> list[dict[str, str]]:
+    with _connect(database_path) as db:
+        row = db.execute("SELECT excerpts_json FROM research_excerpts WHERE video_id=?", (video_id,)).fetchone()
+        return json.loads(row[0]) if row else []
+
+
+def draft_checkpoint(database_path: str | Path, video_id: int, stage: str, fingerprint: str) -> str | None:
+    with _connect(database_path) as db:
+        row = db.execute(
+            "SELECT result FROM draft_checkpoints WHERE video_id=? AND stage=? AND fingerprint=?",
+            (video_id, stage, fingerprint),
+        ).fetchone()
+        return row[0] if row else None
+
+
+def save_draft_checkpoint(database_path: str | Path, video_id: int, stage: str, fingerprint: str, result: str) -> None:
+    with _connect(database_path) as db:
+        db.execute("INSERT OR REPLACE INTO draft_checkpoints VALUES (?,?,?,?)",
+                   (video_id, stage, fingerprint, result))
 
 
 def get_research_dossier(database_path: str | Path, video_id: int) -> str | None:

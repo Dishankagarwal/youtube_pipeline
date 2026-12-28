@@ -163,6 +163,7 @@ function renderStepNavigation() {
   $("#queue-title").firstChild.textContent = content.queueTitle + " ";
   $("#queue-guide").replaceChildren(node("span", "guide-dot"), document.createTextNode(content.queueGuide));
   $("#hero-banner").hidden = state.activeStep !== "discover";
+  $("#weekly").hidden = state.activeStep !== "discover";
   $("#metrics").hidden = state.activeStep !== "discover";
   $("#add-panel").hidden = state.activeStep !== "discover";
   $("#step-content").setAttribute("aria-labelledby", `step-${state.activeStep}`);
@@ -207,6 +208,7 @@ function renderJobs(jobs) {
       const progressBlock = node("div", "job-progress-block");
       const progressLine = node("div", "job-progress-line");
       const activityLabels = {
+        analytics: "Refreshing YouTube counts, watch time and traffic sources",
         ingest: "Collecting and scoring topics",
         research: "Researching and validating sources",
         draft: "Generating script with Gemini",
@@ -234,6 +236,16 @@ function renderJobs(jobs) {
       row.append(node("p", "job-message", `${job.result.queued_count} new topic(s) queued.`));
     } else if (job.result && job.result.path) {
       row.append(node("p", "job-message", `Saved: ${job.result.path}`));
+    }
+    if (job.status === "succeeded" && ["prepare", "draft"].includes(job.operation) &&
+        state.videos.some(video => video.video_id === job.video_id && video.status === "PACKAGED")) {
+      const open = node("button", "button button-secondary", "Review script");
+      open.type = "button";
+      open.onclick = () => {
+        state.selectedId = job.video_id;
+        setActiveStep("script");
+      };
+      row.append(open);
     }
     if (job.status === "failed" && job.retryable) {
       const actions = node("div", "job-actions");
@@ -305,11 +317,55 @@ function updateCredentials(credentials) {
   $("#connection-count").textContent = `${configuredCount} ready`;
 }
 
+$("#weekly-start").onclick = async () => {
+  $("#weekly-start").disabled = true;
+  try {
+    await request("/api/actions/weekly", {
+      method: "POST", body: JSON.stringify({schedule: true, week: $("#weekly-start").dataset.week}),
+    });
+  } catch (error) {
+    showToast(error.message, true);
+  }
+  await loadOverview();
+};
+
+function renderWeekly(rows, jobs) {
+  const job = jobs.find(j => j.operation === "weekly");
+  const active = ["queued", "running"].includes(job?.status);
+  const format = new Intl.DateTimeFormat("en-US", {
+    weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    timeZone: "America/New_York", timeZoneName: "short",
+  });
+  $("#weekly-slots").replaceChildren(...rows.map(row => {
+    const card = node("div");
+    card.append(node("strong", "", format.format(new Date(row.slot))),
+      document.createTextNode((row.video_id ? "#" + row.video_id + " · " : "") + row.phase));
+    return card;
+  }));
+  const left = rows.filter(r => !["scheduled", "closed"].includes(r.phase));
+  const button = $("#weekly-start");
+  button.dataset.week = rows[0].slot;
+  button.disabled = active || !left.length;
+  button.textContent = active ? "Production running" : !left.length ? "Week complete" :
+    left.some(r => r.video_id) ? "Resume & schedule" : "Produce & schedule " + left.length;
+  const result = job?.result;
+  const cleanup = result?.cleanup;
+  const summary = [result?.analytics, result?.backup];
+  if (cleanup) {
+    summary.push(`Cleared ${cleanup.files} files · ${(cleanup.bytes / 1e6).toFixed(1)} MB freed`);
+    if (cleanup.skipped) summary.push("Some files kept because checks or cleanup failed");
+  } else if (result?.backup) summary.push("Cleanup skipped");
+  if (result?.held?.length) summary.push("Held for review " + result.held.join(", "));
+  $("#weekly-progress").textContent = active ? (job.progress || 0) + "% · " + job.progress_message :
+    job?.error || summary.filter(Boolean).join(" · ");
+}
+
 async function loadOverview() {
   try {
     const data = await request("/api/overview");
     state.videos = data.videos;
     state.counts = data.counts;
+    renderWeekly(data.weekly, data.jobs);
     $("#metric-total").textContent = data.total;
     $("#metric-discovered").textContent = data.counts.DISCOVERED || 0;
     $("#metric-researched").textContent = data.counts.RESEARCHED || 0;
@@ -382,17 +438,27 @@ function renderDetail(data) {
   titleBlock.append(meta);
   header.append(titleBlock);
   content.append(header);
+  if (data.audience_brief) {
+    const brief = data.audience_brief;
+    const audience = section("Intended audience · " + brief.markets.join(" / "));
+    audience.append(node("p", "", brief.rationale), node("p", "claim-text", brief.original_angle));
+    audience.append(node("small", "", "Editorial hypothesis. Verify against the research."));
+    content.append(audience);
+  }
   const hasUncorroboratedEvidence = dossierHasUncorroboratedEvidence(data.dossier);
   if (state.activeStep === "discover") {
     const story = section("Story idea");
     story.append(node("p", "", "Your source is queued. Continue to Research when you are ready to build an evidence-backed dossier."));
+    story.append(node("p", "panel-intro", "Run research, drafting and source review in one task. Uses Gemini and stops before rendering."));
+    story.append(actionButton("Prepare for Gate 1", "prepare", data.video_id, "button-primary"));
     story.append(navigationButton("Continue to Research", "research"));
     content.append(story);
   } else if (state.activeStep === "research") {
     if (data.status === "DISCOVERED") {
       const research = section("Research this story");
       research.append(node("p", "", "Gather source-backed claims, a timeline, and useful data. A Gemini request is required and may be limited by your current API quota."));
-      research.append(actionButton("Start research", "research", data.video_id, "button-primary"));
+      research.append(actionButton("Prepare for Gate 1", "prepare", data.video_id, "button-primary"));
+      research.append(actionButton("Start research", "research", data.video_id, "button-secondary"));
       content.append(research);
     } else if (data.dossier) {
       renderDossier(content, data.dossier);
@@ -414,7 +480,7 @@ function renderDetail(data) {
       content.append(draft);
     } else if (data.status === "PACKAGED" && data.script) {
       if (data.script.fact_check_required) {
-        content.append(node("p", "review-banner", "Gate 1 fact-check required: verify uncorroborated claims and chart data before approving."));
+        content.append(node("p", "review-banner", "Gate 1 fact-check required. Check flagged statements, sources and charts before approving."));
       } else {
         content.append(node("p", "review-banner", "Human review required: check factual claims, citations, narration, and visual direction before approving."));
       }
@@ -434,7 +500,92 @@ function navigationButton(label, step) {
   return button;
 }
 
+function renderPackagingChecks(content, script) {
+  if (!script?.packaging_checks?.length) return;
+  const checks = section("Title, thumbnail and opening");
+  checks.append(node("p", "panel-intro", "Local wording checks only. Review the artwork and meaning before deciding."));
+  for (const message of script.packaging_checks) checks.append(node("p", "claim-text", message));
+  content.append(checks);
+}
+
+function renderPerformance(content, data) {
+  const panel = section("YouTube performance");
+  const snapshot = data.performance;
+  if (snapshot) {
+    const counts = snapshot.counts;
+    panel.append(node("p", "panel-intro", "Lifetime totals as of " + new Date(snapshot.captured).toLocaleString()));
+    panel.append(node("strong", "", [
+      (counts.viewCount ?? "—") + " views", (counts.likeCount ?? "—") + " likes",
+      (counts.commentCount ?? "—") + " comments",
+    ].join(" · ")));
+    panel.append(node("p", "panel-intro", "Analytics window " + snapshot.start + " to " + snapshot.end));
+    const metrics = snapshot.analytics;
+    if (metrics) {
+      const percent = x => x == null ? "—" : x.toFixed(1) + "%";
+      for (const [name, value] of [
+        ["Views in window", metrics.views], ["Watch minutes", metrics.minutes],
+        ["Average view", Math.round(metrics.duration) + "s"], ["Average viewed", percent(metrics.percentage)],
+        ["Watch ratio near 30s", percent(metrics.intro)], ["Subscribers gained", metrics.subscribers],
+        ["Reported US / GB / CA / AU share", percent(metrics.share)],
+      ]) {
+        const row = node("div", "health-row");
+        row.append(node("span", "", name), node("strong", "", String(value)));
+        panel.append(row);
+      }
+      if (metrics.market_views) {
+        const markets = disclosure("Target audience by country");
+        for (const [code, country] of Object.entries({US: "United States", GB: "United Kingdom", CA: "Canada", AU: "Australia"})) {
+          const row = node("div", "health-row");
+          row.append(node("span", "", country), node("strong", "", String(metrics.market_views[code] ?? "Unreported")));
+          markets.append(row);
+        }
+        markets.append(node("p", "panel-intro", `Views without a known country: ${metrics.unknown_geography}. Reported target share may undercount viewers.`));
+        panel.append(markets);
+      }
+      if (metrics.drop) {
+        const [size, start, end] = metrics.drop;
+        const time = n => counts.runtime ? Math.round(counts.runtime * n / 100) + "s" : Math.round(n) + "%";
+        panel.append(node("p", "", `Largest measured drop • ${size.toFixed(1)} percentage points from ${time(start)} to ${time(end)}`));
+      }
+    } else {
+      panel.append(node("p", "", "No watch data reported for this window yet. Lifetime counts can update earlier."));
+      panel.append(node("p", "panel-intro", "Target audience · US / GB / CA / AU · Country data pending"));
+    }
+    if (snapshot.sources.length) {
+      const sources = disclosure("Traffic sources");
+      for (const [name, views, minutes] of snapshot.sources) {
+        sources.append(node("p", "", `${name} · ${views} views · ${minutes} min`));
+      }
+      panel.append(sources);
+    } else {
+      panel.append(node("p", "panel-intro", "No traffic sources reported yet."));
+    }
+  }
+  const refresh = node("button", "button button-secondary", "Refresh YouTube data");
+  refresh.addEventListener("click", async () => {
+    refresh.disabled = true;
+    try {
+      await request("/api/actions/analytics", {method: "POST", body: "{}"});
+      showToast("Refreshing all uploads. Check recent activity for progress.");
+      await loadOverview();
+    } catch (error) {
+      showToast(error.message, true);
+    } finally {
+      refresh.disabled = false;
+    }
+  });
+  panel.append(refresh);
+  content.append(panel);
+}
+
 function renderVideoStage(content, data) {
+  if (data.status === "UPLOADED") renderPerformance(content, data);
+  if (data.status !== "UPLOADED") renderPackagingChecks(content, data.script);
+  else if (data.script?.packaging_checks?.length) {
+    const details = disclosure("Local checks on the original title, thumbnail options and opening");
+    renderPackagingChecks(details, data.script);
+    content.append(details);
+  }
   const videoSection = section("Video output");
   if (data.video_url) {
     const video = node("video", "video-player");
@@ -447,6 +598,11 @@ function renderVideoStage(content, data) {
     links.append(mediaLink(data.video_url, "Download MP4"));
     if (data.captions_url) links.append(mediaLink(data.captions_url, "Download captions"));
     videoSection.append(links);
+    if (data.fallback_scenes?.length) {
+      videoSection.append(node("p", "review-banner",
+        "Fallback cards found for scenes " + data.fallback_scenes.join(", ") +
+        ". Check that each visual explains the point and the video does more than read slides."));
+    }
     videoSection.append(node("p", "panel-intro", "Your rendered video is stored locally. Review it and its captions before any publishing step."));
     const preview = data.upload_preview;
     if (preview) {
@@ -480,9 +636,12 @@ function renderVideoStage(content, data) {
       qa.append(notes);
       const disclosureLabel = node("label", "field-label", "Contains altered or synthetic content");
       const disclosure = node("select", "input");
-      disclosure.append(new Option("No", "false"), new Option("Yes", "true"));
+      disclosure.required = true;
+      disclosure.append(new Option("Choose after review", ""), new Option("No", "false"), new Option("Yes", "true"));
       disclosureLabel.append(disclosure);
       qa.append(disclosureLabel);
+      qa.append(node("p", "panel-intro", "Review realistic AI-generated audio and scenes, visual relevance, source credits and usage rights before upload."));
+      qa.append(safeLink("https://support.google.com/youtube/answer/14328491", "YouTube AI disclosure examples"));
       const audienceLabel = node("label", "field-label", "Audience");
       const audience = node("select", "input");
       audience.required = true;
@@ -511,7 +670,7 @@ function renderVideoStage(content, data) {
       approve.disabled = Boolean(preview?.error);
       approve.type = "button";
       approve.addEventListener("click", async () => {
-        if (!audience.reportValidity()) return;
+        if (!disclosure.reportValidity() || !audience.reportValidity()) return;
         const selected = choices.querySelector("input:checked");
         approve.disabled = true;
         try {
@@ -579,7 +738,7 @@ function actionButton(label, action, videoId, className) {
         body: JSON.stringify({}),
       });
       if (response.job) {
-        const jobLabels = { research: "Research", draft: "Script generation", build: "Video build" };
+        const jobLabels = { prepare: "Research and script review", research: "Research", draft: "Script generation", build: "Video build" };
         showToast(`${jobLabels[action] || "Task"} queued.`);
       } else {
         state.selectedId = videoId;
@@ -673,6 +832,49 @@ function renderClaim(claim) {
 }
 
 function renderScript(content, script) {
+  const originality = section("Original analysis");
+  if (script.target_countries?.length) {
+    originality.append(node("strong", "", "Target markets · " + script.target_countries.join(" / ")));
+  }
+  originality.append(node("p", "panel-intro", "What will viewers learn beyond the source article? Check the comparison, local context and takeaway."));
+  for (const flag of script.originality_checks || []) originality.append(node("p", "review-banner", flag));
+  content.append(originality);
+  renderPackagingChecks(content, script);
+  const review = script.editorial_review;
+  if (review) {
+    const panel = section("Source review");
+    panel.append(node("p", review.status === "checked" ? "panel-intro" : "review-banner", review.message));
+    if (review.model) panel.append(node("p", "panel-intro", "Reviewed by " + review.model + " using saved excerpts. Quotes are checked locally. The model can still misinterpret them."));
+    const evidence = disclosure("Sections with matching excerpts");
+    const corrections = review.applied_corrections || [];
+    if (corrections.length) {
+      const changes = disclosure(`Rechecked edits (${corrections.length})`);
+      for (const edit of corrections) {
+        const card = node("article", "claim-card");
+        card.append(node("strong", "", `Scene ${edit.scene_id} · ${edit.field}`));
+        card.append(node("p", "claim-text", "Before: " + edit.before));
+        card.append(node("p", "claim-text", "After: " + edit.after));
+        changes.append(card);
+      }
+      panel.append(changes);
+    }
+    const findings = review.findings || [];
+    for (const finding of findings) {
+      const title = finding.scene_id ? "Scene " + finding.scene_id : "Title, hook and thumbnails";
+      const card = node("article", "claim-card");
+      card.append(node("strong", "", title + " · " + finding.verdict));
+      card.append(node("p", "", finding.reason));
+      for (const citation of finding.citations) {
+        const url = review.source_urls[citation.source_id];
+        card.append(node("blockquote", "claim-text", citation.quote));
+        card.append(safeLink(url, citation.fact_ref + " · " + hostname(url)));
+      }
+      (finding.verdict === "supported" ? evidence : panel).append(card);
+    }
+    if (findings.some(f => f.verdict === "supported")) panel.append(evidence);
+    for (const change of script.adjustments || []) panel.append(node("p", "panel-intro", change));
+    content.append(panel);
+  }
   const packageSection = section("Script package");
   packageSection.append(node("p", "", `Selected title: ${script.selected_title || "—"} · ${script.narration_word_count || 0} narration words · ${script.format_style || "format not set"}`));
   if (script.hook_30s_text) {

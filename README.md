@@ -1,8 +1,65 @@
 # YouTube Tier-1 Engine
 
 A semi-automated workflow for producing researched, original long-form technology
-and corporate case-study videos. Human review remains mandatory before rendering
-and before any video is scheduled for publication.
+and corporate case-study videos. Manual production retains both human review gates.
+Weekly production is an explicit opt-in to automated checks and public scheduling.
+
+## Saturday production
+
+Start the local dashboard with `python -m yt_tier1_engine dashboard`. In Discover,
+choose **Produce & schedule** once. This authorizes private uploads to StoryFoundry
+and subsequent public releases. The week resets on Saturday in India. Sunday at
+11 am and Tuesday and Thursday at 5 pm follow New York daylight saving time.
+Missed slots close. Midweek starts fill the remaining slots only.
+
+Use the existing Gemini key, YouTube OAuth with caption access, local Kokoro
+(`TTS_PROVIDER=kokoro`), FFmpeg and the normal rendering setup. Keep the computer
+powered and online through scheduling. Windows requests idle sleep prevention
+while the job runs. Closing the lid or stopping the server can interrupt it.
+
+The worker selects scored audience briefs, discovers more when needed and uses
+the existing model fallback and usage controls. It requires supported reviewer
+findings for packaging and every scene, checks originality, streams, thumbnail
+files and caption alignment, and allows single-source claims checked against
+excerpts. Automated checks can still miss errors. Use the manual path for
+anything requiring human review or different audience or disclosure settings.
+Weekly uploads declare general audience and synthetic media.
+
+Check the panel for each slot. Resume after a transient failure or delayed YouTube
+processing. Three review holds end a run. If an upload is unconfirmed, inspect
+Studio manually before taking further action. An uncertain upload stays blocked
+to prevent duplicates. The SQLite schedule records the last confirmed state and
+does not track subsequent manual edits in Studio.
+
+### Automatic maintenance
+
+Starting a weekly batch refreshes the last 28 complete days of YouTube performance
+before scripting. A same-day report covering all uploads can be reused. If the API
+is unavailable, production continues with any saved report. The dashboard's
+manual refresh is still available. The laptop must be online for fresh data.
+
+After a successful weekly GitHub backup, cleanup checks previously uploaded
+projects, including older manual uploads. It verifies the local final video
+and confirms that YouTube processed the matching StoryFoundry upload and that
+it is public or scheduled. It removes only temporary scene clips listed in the
+render manifest and duplicate staging files with identical local originals.
+Final videos, original audio and visuals, scripts, captions, thumbnails and
+database backups stay on disk. The weekly panel reports the space reclaimed.
+No background timer runs while the laptop is off.
+
+### Optional private GitHub backup
+
+Create a private repository initialized with a README. Set
+`STORYFOUNDRY_VAULT_REPO=owner/storyfoundry-vault` in the local ignored `.env`.
+Set `STORYFOUNDRY_VAULT_AUTH=git` to use the owner's saved GitHub login through
+Git Credential Manager. Alternatively, `STORYFOUNDRY_VAULT_TOKEN` takes priority
+if set to a fine-grained token with Contents read/write for that repository alone.
+Restart the dashboard after changing settings.
+On batch completion, the laptop checks repository visibility and saves a ZIP
+under `weekly/` containing the schedule, scripts with sources, credits, SRTs
+and thumbnails. No MP4, raw database or OAuth files are backed up. Local files
+remain in place. YouTube handles release independently of backup success.
+GitHub Actions runs software tests on push, pull request or manual dispatch.
 
 ## MVP scope
 
@@ -49,7 +106,12 @@ take precedence). Configure `GEMINI_API_KEY` and `YOUTUBE_API_KEY` there or in t
 process environment.
 Benchmark-channel ingestion uses the YouTube Data API; feed ingestion can still
 run without a YouTube key. SEC requests require an identifying `SEC_USER_AGENT`
-contact string. Gemini scores candidates 1–10. Ingestion avoids duplicate source
+contact string. Gemini scores candidates 1–10. Automated discovery requires
+at least 7/10, a match in the US, UK (GB), Canada or Australia, a reason for
+viewer interest and an original angle. These are editorial filters. They cannot
+limit organic distribution by country or guarantee revenue. Manual and older
+topics remain available. The audience brief stays separate from factual evidence.
+Ingestion avoids duplicate source
 URLs and targets the configured evergreen/trending ratio; if one type is
 unavailable, it fills the requested limit from other eligible candidates when
 possible and reports that the target mix could not be met.
@@ -75,7 +137,7 @@ The `research` command is the one-video live test: it selects the highest-scored
 `DISCOVERED` topic (or accepts an explicit `--video-id`) and first tries Gemini
 with native Google Search grounding. With multiple research models, each 429
 switches to the next model after one second. A single model gets one retry.
-If grounding quota is exhausted, it fetches the topic's primary source
+If grounding exhausts all models on 429 or 503, it fetches the topic's primary source
 with browser request headers and trafilatura, then uses `models.direct_research` for a
 source-only dossier without Google Search. If the primary URL is blocked, the
 RSS title and summary can still produce a clearly labeled summary-only draft;
@@ -92,6 +154,31 @@ grounding may have separate quotas or billing from model RPM/RPD limits.
 API-backed scoring and research can incur usage charges. Claims carry source
 URLs, corroboration status, and uncertainty flags; model output is not a
 substitute for editorial verification.
+
+## Prepare for Gate 1
+
+Select a story under Discover and click **Prepare for Gate 1**, or run
+
+```powershell
+python -m yt_tier1_engine prepare --video-id 1
+```
+
+This runs research, drafting and source review, then stops for human approval.
+It allows single-source drafts and keeps their warnings. Retry with the same ID
+to resume from saved research. SQLite checkpoints reuse validated packaging,
+body and review responses when the prompt, schema and model settings match.
+
+With saved article excerpts the reviewer uses one Gemini request to check the
+script and packaging and propose small factual edits. Flagged scenes with
+matching quotes and valid edits get at most one additional request together.
+The same model sees the revised scenes and evidence without the first verdict.
+Only supported revisions that pass local checks replace the original wording.
+Open **Review script** to inspect unresolved flags, citations and **Rechecked edits**.
+Matching text does not guarantee a correct interpretation. Set
+`models.auto_correct: false` to keep the initial review only.
+Older dossiers without excerpts, summary-only drafts and reviewer failures
+require manual verification. Set `models.reviewer` to `null` in
+`config/niche_config.yaml` to skip the extra request.
 
 ## Generate a script draft
 
@@ -178,7 +265,25 @@ request may prompt for YouTube and Analytics read access.
 ```powershell
 python -m pip install -e ".[youtube]"
 python -m yt_tier1_engine analytics --days 28
+python -m yt_tier1_engine analytics --days 28 --refresh
 ```
+
+Select an uploaded story under **Video** and click **Refresh YouTube data** to
+update all uploads, equivalent to the second command. Opening the dashboard
+only reads the local snapshot. The refresh writes `youtube_performance.json`
+beside the database and updates weekly feedback for future scripts.
+Lifetime views, likes and comments can arrive before Analytics reports watch
+time, traffic sources or retention. The Analytics window ends yesterday.
+The 30-second watch ratio uses the nearest available retention sample.
+Use YouTube Studio for impressions and click-through rate.
+
+The Script and Video tabs flag possible mismatches between the title, first
+35 words and thumbnail text. These are local wording checks, not judgments
+about viewer response. Review all three options before choosing a thumbnail.
+Gate 1 highlights matching passages of 16 consecutive words across saved source
+excerpts, earlier scenes and up to 30 previous scripts. A match can be a valid
+quote. Check attribution, regional scope and original analysis even when there
+are no matches. At Gate 2, review the visuals, licensing and disclosure choice.
 
 The report covers the requested calendar days through yesterday for SQLite
 videos marked `UPLOADED`. It ranks average percentage viewed and identifies

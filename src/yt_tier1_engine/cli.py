@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 from yt_tier1_engine.db import approve_rendered_video, create_topic_video, initialize_database, list_videos
 from yt_tier1_engine.ingest import ingest_topics
 from yt_tier1_engine.research import research_video
-from yt_tier1_engine.script_gen import generate_script
+from yt_tier1_engine.script_gen import ScriptArtifact, generate_script, prepare_video
 from yt_tier1_engine.validation import validate_topic
 
 
@@ -52,6 +52,11 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     research.add_argument("--config", type=Path, default=Path("config/niche_config.yaml"))
     research.add_argument("--output-dir", type=Path, default=Path("data/runs"))
+
+    prepare = commands.add_parser("prepare", help="Research, draft and review up to Gate 1")
+    prepare.add_argument("--video-id", type=int, required=True)
+    prepare.add_argument("--config", type=Path, default=Path("config/niche_config.yaml"))
+    prepare.add_argument("--output-dir", type=Path, default=Path("data/runs"))
 
     draft = commands.add_parser(
         "draft", help="Generate a packaging-first script from a saved dossier"
@@ -114,6 +119,7 @@ def _build_parser() -> argparse.ArgumentParser:
     upload.add_argument("--output-dir", type=Path, default=Path("data/runs"))
     analytics = commands.add_parser("analytics", help="Write YouTube performance feedback")
     analytics.add_argument("--days", type=int, default=28)
+    analytics.add_argument("--refresh", action="store_true", help="Also refresh dashboard counts and traffic sources")
     analytics.add_argument("--output", type=Path, default=Path("data/weekly_feedback.md"))
     analytics.add_argument("--dry-run", action="store_true", help="Use offline sample metrics")
     return parser
@@ -137,7 +143,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "analytics":
             from yt_tier1_engine.analytics_loop import write_feedback
 
-            path = write_feedback(args.database, args.output, days=args.days, dry_run=args.dry_run)
+            path = write_feedback(args.database, args.output, days=args.days, dry_run=args.dry_run,
+                                  refresh=args.refresh)
             print(f"{'Dry run (sample)' if args.dry_run else 'YouTube'} feedback saved to {path}")
             return 0
 
@@ -172,17 +179,35 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Research complete: {dossier_path}")
             return 0
 
-        if args.command == "draft":
-            script_path = generate_script(
+        if args.command in {"draft", "prepare"}:
+            operation = prepare_video if args.command == "prepare" else generate_script
+            options = {} if args.command == "prepare" else {
+                "weekly_feedback_path": args.feedback,
+                "allow_uncorroborated": args.allow_uncorroborated,
+            }
+            script_path = operation(
                 database_path=args.database,
                 video_id=args.video_id,
                 config_path=args.config,
                 api_key=os.environ.get("GEMINI_API_KEY"),
                 output_dir=args.output_dir,
-                weekly_feedback_path=args.feedback,
-                allow_uncorroborated=args.allow_uncorroborated,
+                **options,
             )
             print(f"Script package complete: {script_path}")
+            script = ScriptArtifact.model_validate_json(script_path.read_bytes()) if script_path.is_file() else None
+            for message in script.originality_checks if script else []:
+                print(f"Originality check: {message}")
+            for message in script.packaging_checks if script else []:
+                print(f"Packaging check: {message}")
+            review = script.editorial_review if script else None
+            if review:
+                print(review.message)
+                if review.applied_corrections:
+                    print(f"Applied {len(review.applied_corrections)} rechecked edits. See script.json for details.")
+                for item in review.findings:
+                    if item.verdict != "supported":
+                        label = f"Scene {item.scene_id}" if item.scene_id else "Packaging"
+                        print(f"{label} ({item.verdict}): {item.reason}")
             return 0
 
         if args.command == "dashboard":

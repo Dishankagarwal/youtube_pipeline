@@ -6,7 +6,7 @@ niche:
 ingestion:
   evergreen_ratio: 0.70
   trending_ratio: 0.30
-  min_tier1_score: 5
+  min_tier1_score: 7
   outlier_lookback_days: 45
   outlier_multiplier: 3.0
   median_window_videos: 20
@@ -49,6 +49,8 @@ feeds:
     url: "https://techcrunch.com/feed/"
 
 models:
+  reviewer: "gemini-3.5-flash-lite"
+  auto_correct: true
   # Ordered primary-to-fallback chains; quota errors advance to the next model.
   direct_research:
     - "gemini-3.5-flash-lite"
