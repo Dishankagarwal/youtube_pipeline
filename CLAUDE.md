@@ -69,6 +69,12 @@ approval, or revenue.
   unsupported URLs abort without advancing state.
 - Successful research saves the dossier and extracted article excerpts and
   advances its video to `RESEARCHED` atomically. Exclude RSS blurbs from review.
+- Automatic topic selection requires a 7/10 score, matching market (US/GB/CA/AU),
+  audience rationale and original angle. Store these in `audience_briefs` as
+  unverified suggestions. Never turn a country preference into a factual claim.
+  Compare new narration with source text, preceding scenes and 30 recent scripts
+  for 16-word matches. Gate 1 warnings are advisory. Both numbers are local
+  editorial choices. Reporting separates unknown geography from known views.
 - `prepare --video-id <id>` resumes through Gate 1 using validated SQLite
   checkpoints for packaging, script body and review. Allow single-source drafts
   with manual verification. With excerpts, `models.reviewer` gets one attempt
@@ -142,6 +148,14 @@ approval, or revenue.
   remain visible, and source attribution sits at the upper-right.
 - Gate 2 approval and optional YouTube uploads precede weekly analytics.
   Run `analytics --days 28` to refresh `data/weekly_feedback.md` for future drafts.
+  Add `--refresh` or click **Video → Refresh YouTube data** on an upload to
+  also cache lifetime counts, windowed watch data, traffic sources and the
+  approximate 30-second retention ratio in `data/youtube_performance.json`.
+  Never treat missing Analytics rows as zero engagement. The 100-view floor
+  for suggesting retention experiments is an internal sampling choice.
+- Gate 1 and video review show local title, opening and overlay checks. They
+  are advisory. Subject-specific artwork covers camera and AI titles. Commons
+  selection ranks license-eligible results using metadata word overlap.
 
 ## Development and validation
 

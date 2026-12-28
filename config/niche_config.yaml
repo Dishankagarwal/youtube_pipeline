@@ -6,7 +6,7 @@ niche:
 ingestion:
   evergreen_ratio: 0.70
   trending_ratio: 0.30
-  min_tier1_score: 5
+  min_tier1_score: 7
   outlier_lookback_days: 45
   outlier_multiplier: 3.0
   median_window_videos: 20

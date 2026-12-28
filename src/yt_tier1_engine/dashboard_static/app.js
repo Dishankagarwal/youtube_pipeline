@@ -207,6 +207,7 @@ function renderJobs(jobs) {
       const progressBlock = node("div", "job-progress-block");
       const progressLine = node("div", "job-progress-line");
       const activityLabels = {
+        analytics: "Refreshing YouTube counts, watch time and traffic sources",
         ingest: "Collecting and scoring topics",
         research: "Researching and validating sources",
         draft: "Generating script with Gemini",
@@ -392,6 +393,13 @@ function renderDetail(data) {
   titleBlock.append(meta);
   header.append(titleBlock);
   content.append(header);
+  if (data.audience_brief) {
+    const brief = data.audience_brief;
+    const audience = section("Intended audience · " + brief.markets.join(" / "));
+    audience.append(node("p", "", brief.rationale), node("p", "claim-text", brief.original_angle));
+    audience.append(node("small", "", "Editorial hypothesis. Verify against the research."));
+    content.append(audience);
+  }
   const hasUncorroboratedEvidence = dossierHasUncorroboratedEvidence(data.dossier);
   if (state.activeStep === "discover") {
     const story = section("Story idea");
@@ -447,7 +455,92 @@ function navigationButton(label, step) {
   return button;
 }
 
+function renderPackagingChecks(content, script) {
+  if (!script?.packaging_checks?.length) return;
+  const checks = section("Title, thumbnail and opening");
+  checks.append(node("p", "panel-intro", "Local wording checks only. Review the artwork and meaning before deciding."));
+  for (const message of script.packaging_checks) checks.append(node("p", "claim-text", message));
+  content.append(checks);
+}
+
+function renderPerformance(content, data) {
+  const panel = section("YouTube performance");
+  const snapshot = data.performance;
+  if (snapshot) {
+    const counts = snapshot.counts;
+    panel.append(node("p", "panel-intro", "Lifetime totals as of " + new Date(snapshot.captured).toLocaleString()));
+    panel.append(node("strong", "", [
+      (counts.viewCount ?? "—") + " views", (counts.likeCount ?? "—") + " likes",
+      (counts.commentCount ?? "—") + " comments",
+    ].join(" · ")));
+    panel.append(node("p", "panel-intro", "Analytics window " + snapshot.start + " to " + snapshot.end));
+    const metrics = snapshot.analytics;
+    if (metrics) {
+      const percent = x => x == null ? "—" : x.toFixed(1) + "%";
+      for (const [name, value] of [
+        ["Views in window", metrics.views], ["Watch minutes", metrics.minutes],
+        ["Average view", Math.round(metrics.duration) + "s"], ["Average viewed", percent(metrics.percentage)],
+        ["Watch ratio near 30s", percent(metrics.intro)], ["Subscribers gained", metrics.subscribers],
+        ["Reported US / GB / CA / AU share", percent(metrics.share)],
+      ]) {
+        const row = node("div", "health-row");
+        row.append(node("span", "", name), node("strong", "", String(value)));
+        panel.append(row);
+      }
+      if (metrics.market_views) {
+        const markets = disclosure("Target audience by country");
+        for (const [code, country] of Object.entries({US: "United States", GB: "United Kingdom", CA: "Canada", AU: "Australia"})) {
+          const row = node("div", "health-row");
+          row.append(node("span", "", country), node("strong", "", String(metrics.market_views[code] ?? "Unreported")));
+          markets.append(row);
+        }
+        markets.append(node("p", "panel-intro", `Views without a known country: ${metrics.unknown_geography}. Reported target share may undercount viewers.`));
+        panel.append(markets);
+      }
+      if (metrics.drop) {
+        const [size, start, end] = metrics.drop;
+        const time = n => counts.runtime ? Math.round(counts.runtime * n / 100) + "s" : Math.round(n) + "%";
+        panel.append(node("p", "", `Largest measured drop • ${size.toFixed(1)} percentage points from ${time(start)} to ${time(end)}`));
+      }
+    } else {
+      panel.append(node("p", "", "No watch data reported for this window yet. Lifetime counts can update earlier."));
+      panel.append(node("p", "panel-intro", "Target audience · US / GB / CA / AU · Country data pending"));
+    }
+    if (snapshot.sources.length) {
+      const sources = disclosure("Traffic sources");
+      for (const [name, views, minutes] of snapshot.sources) {
+        sources.append(node("p", "", `${name} · ${views} views · ${minutes} min`));
+      }
+      panel.append(sources);
+    } else {
+      panel.append(node("p", "panel-intro", "No traffic sources reported yet."));
+    }
+  }
+  const refresh = node("button", "button button-secondary", "Refresh YouTube data");
+  refresh.addEventListener("click", async () => {
+    refresh.disabled = true;
+    try {
+      await request("/api/actions/analytics", {method: "POST", body: "{}"});
+      showToast("Refreshing all uploads. Check recent activity for progress.");
+      await loadOverview();
+    } catch (error) {
+      showToast(error.message, true);
+    } finally {
+      refresh.disabled = false;
+    }
+  });
+  panel.append(refresh);
+  content.append(panel);
+}
+
 function renderVideoStage(content, data) {
+  if (data.status === "UPLOADED") renderPerformance(content, data);
+  if (data.status !== "UPLOADED") renderPackagingChecks(content, data.script);
+  else if (data.script?.packaging_checks?.length) {
+    const details = disclosure("Local checks on the original title, thumbnail options and opening");
+    renderPackagingChecks(details, data.script);
+    content.append(details);
+  }
   const videoSection = section("Video output");
   if (data.video_url) {
     const video = node("video", "video-player");
@@ -460,6 +553,11 @@ function renderVideoStage(content, data) {
     links.append(mediaLink(data.video_url, "Download MP4"));
     if (data.captions_url) links.append(mediaLink(data.captions_url, "Download captions"));
     videoSection.append(links);
+    if (data.fallback_scenes?.length) {
+      videoSection.append(node("p", "review-banner",
+        "Fallback cards found for scenes " + data.fallback_scenes.join(", ") +
+        ". Check that each visual explains the point and the video does more than read slides."));
+    }
     videoSection.append(node("p", "panel-intro", "Your rendered video is stored locally. Review it and its captions before any publishing step."));
     const preview = data.upload_preview;
     if (preview) {
@@ -493,9 +591,12 @@ function renderVideoStage(content, data) {
       qa.append(notes);
       const disclosureLabel = node("label", "field-label", "Contains altered or synthetic content");
       const disclosure = node("select", "input");
-      disclosure.append(new Option("No", "false"), new Option("Yes", "true"));
+      disclosure.required = true;
+      disclosure.append(new Option("Choose after review", ""), new Option("No", "false"), new Option("Yes", "true"));
       disclosureLabel.append(disclosure);
       qa.append(disclosureLabel);
+      qa.append(node("p", "panel-intro", "Review realistic AI-generated audio and scenes, visual relevance, source credits and usage rights before upload."));
+      qa.append(safeLink("https://support.google.com/youtube/answer/14328491", "YouTube AI disclosure examples"));
       const audienceLabel = node("label", "field-label", "Audience");
       const audience = node("select", "input");
       audience.required = true;
@@ -524,7 +625,7 @@ function renderVideoStage(content, data) {
       approve.disabled = Boolean(preview?.error);
       approve.type = "button";
       approve.addEventListener("click", async () => {
-        if (!audience.reportValidity()) return;
+        if (!disclosure.reportValidity() || !audience.reportValidity()) return;
         const selected = choices.querySelector("input:checked");
         approve.disabled = true;
         try {
@@ -686,6 +787,14 @@ function renderClaim(claim) {
 }
 
 function renderScript(content, script) {
+  const originality = section("Original analysis");
+  if (script.target_countries?.length) {
+    originality.append(node("strong", "", "Target markets · " + script.target_countries.join(" / ")));
+  }
+  originality.append(node("p", "panel-intro", "What will viewers learn beyond the source article? Check the comparison, local context and takeaway."));
+  for (const flag of script.originality_checks || []) originality.append(node("p", "review-banner", flag));
+  content.append(originality);
+  renderPackagingChecks(content, script);
   const review = script.editorial_review;
   if (review) {
     const panel = section("Source review");

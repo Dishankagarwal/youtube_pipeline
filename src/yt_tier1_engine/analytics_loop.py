@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import json
 import re
-from dataclasses import dataclass
-from datetime import date, timedelta
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from yt_tier1_engine.db import uploaded_videos
+from yt_tier1_engine.db import get_script_package, uploaded_videos
+from yt_tier1_engine.ingest import MARKETS
+from yt_tier1_engine.packaging_judge import packaging_checks
 from yt_tier1_engine.upload_yt import youtube_credentials
 
 METRICS = (
     "views,estimatedMinutesWatched,averageViewDuration,"
     "averageViewPercentage,subscribersGained"
 )
-TIER_ONE = {"US", "GB", "CA", "AU"}
+TIER_ONE = frozenset(MARKETS)
 SAMPLE_HEADER = "# Sample YouTube feedback"
 
 
@@ -29,6 +32,9 @@ class Performance:
     subscribers: int
     share: float | None
     drop: tuple[float, float, float] | None
+    intro: float | None = None
+    market_views: dict[str, int] = field(default_factory=dict)
+    unknown_geography: int | None = None
 
 
 def _service() -> Any:
@@ -39,7 +45,8 @@ def _service() -> Any:
     return build("youtubeAnalytics", "v2", credentials=youtube_credentials(analytics=True))
 
 
-def _measure(service: Any, label: str, video_id: str, start: date, end: date) -> Performance | None:
+def _measure(service: Any, label: str, video_id: str, start: date, end: date,
+             runtime: int = 0) -> Performance | None:
     def query(metrics: str, **options: str) -> list[list[Any]]:
         result = service.reports().query(
             ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(),
@@ -52,16 +59,24 @@ def _measure(service: Any, label: str, video_id: str, start: date, end: date) ->
         return None
     views, minutes, duration, percentage, subscribers = totals[0]
     countries = query("views", dimensions="country")
-    tier_views = sum(count for country, count in countries if country in TIER_ONE)
+    market_views = {country: count for country, count in countries if country in TIER_ONE}
+    tier_views = sum(market_views.values())
+    known = sum(count for country, count in countries if country != "ZZ")
     curve = sorted(query("audienceWatchRatio", dimensions="elapsedVideoTimeRatio"))
     drops = [
         (100 * (before - after), 100 * left, 100 * right)
         for (left, before), (right, after) in zip(curve, curve[1:])
         if before > after
     ]
+    intro = None
+    if curve and runtime >= 30:
+        position, ratio = min(curve, key=lambda pair: abs(pair[0] * runtime - 30))
+        if abs(position * runtime - 30) <= max(1, runtime * .01):
+            intro = round(100 * ratio, 1)
     return Performance(
         label, views, minutes, duration, percentage, subscribers,
-        100 * tier_views / views if countries else None, max(drops, default=None),
+        100 * tier_views / views if known else None, max(drops, default=None), intro,
+        market_views, max(0, views - known),
     )
 
 
@@ -81,22 +96,24 @@ def _report(rows: list[Performance], missing: list[str], start: date, end: date,
     else:
         lines.append("No uploaded videos with reported views in this window.")
     if missing:
-        lines.append("No views or missing YouTube ID for " + ", ".join(missing) + ".")
+        lines.append("No Analytics rows with views for " + ", ".join(missing)
+                     + ". Reporting may lag behind lifetime counts.")
 
-    declines = [item for item in ranked if item.drop]
+    # Editorial sampling guard, not a recommendation threshold.
+    established = [item for item in ranked if sum(item.market_views.values()) >= 100]
+    declines = [item for item in established if item.drop]
     advice = "Introduce the first unanswered question within 15 seconds."
     if declines:
         item = max(declines, key=lambda row: row.drop[0])
         _, left, right = item.drop
         advice = (f"Review {item.label} at {left:.0f}–{right:.0f}% of runtime. "
                   "Move the next reveal ahead of that transition and trim the setup.")
-    example = f" from {ranked[0].label}" if len(ranked) > 1 else ""
+    example = f" from {established[0].label}" if len(established) > 1 else ""
     lines.extend([
         "", "## Three experiments for the next batch", "",
         f"1. Test the opening structure{example} with a title and thumbnail promising one concrete outcome.",
         f"2. {advice}",
-        "3. Explain the stakes with a US, UK, Canadian or Australian example supported by the sources. "
-        "Compare Tier-1 share in the next report.",
+        "3. Show the subject on the thumbnail. Use a concrete phrase that makes sense without the narration.",
         "", "## Per-video results", "",
         "Tier-1 share uses reported US/GB/CA/AU views divided by all views. "
         "Hidden geography may lower it. Drop-offs show the largest decline between "
@@ -115,10 +132,53 @@ def _report(rows: list[Performance], missing: list[str], start: date, end: date,
             f"| {item.label} | {item.views} | {item.minutes:.1f} | {item.duration:.1f} | "
             f"{item.percentage:.1f}% | {item.subscribers} | {share} | {drop} |"
         )
+    lines.extend(["", "## Target audience", "",
+                  "US, UK (GB), Canada and Australia. Missing countries are not assumed to have zero views. "
+                  "The reported share is a lower bound. Retention above covers all viewers."])
+    if len(established) < 2:
+        lines.append("Insufficient target-market data to favor a topic. Test a concrete local decision "
+                     "and verify regional details with primary sources.")
+    for item in ranked:
+        if item.unknown_geography is not None:
+            split = ", ".join(f"{code} {item.market_views.get(code, '—')}" for code in MARKETS)
+            lines.append(f"- {item.label} reported views by market — {split}. Unattributed {item.unknown_geography}.")
     return "\n".join(lines) + "\n"
 
 
-def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run: bool = False) -> Path:
+def _video_stats(ids: list[str]) -> dict[str, dict]:
+    from googleapiclient.discovery import build
+    api = build("youtube", "v3", credentials=youtube_credentials(analytics=True))
+    stats = {}
+    for start in range(0, len(ids), 50):
+        response = api.videos().list(
+            part="statistics,contentDetails", id=",".join(ids[start:start + 50]),
+            fields="items(id,statistics(viewCount,likeCount,commentCount),contentDetails(duration))",
+        ).execute()
+        for video in response.get("items", []):
+            counts = video.get("statistics", {})
+            values = {key: int(counts[key]) if key in counts else None
+                      for key in ("viewCount", "likeCount", "commentCount")}
+            duration = video.get("contentDetails", {}).get("duration", "")
+            match = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", duration)
+            values["runtime"] = sum(int(x or 0) * scale for x, scale in
+                                    zip(match.groups(), (3600, 60, 1))) if match else 0
+            stats[video["id"]] = values
+    return stats
+
+
+def saved_performance(database_path: Path, video_id: int) -> dict | None:
+    try:
+        snapshot = json.loads(database_path.with_name("youtube_performance.json").read_text(encoding="utf8"))
+        return snapshot[str(video_id)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run: bool = False,
+                   refresh: bool = False, progress: Callable[[int, str], None] | None = None) -> Path:
+    database_path = Path(database_path)
+    report_progress = progress or (lambda percent, message: None)
+    snapshot = {}
     if days < 1 or days >= date.today().toordinal():
         raise ValueError("--days must be a positive number of days within the calendar.")
     end = date.today() - timedelta(days=1)
@@ -132,15 +192,32 @@ def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run
         ]
     else:
         service = None
-        for local_id, video_id in uploaded_videos(database_path):
+        uploads = uploaded_videos(database_path)
+        report_progress(5, "Reading YouTube video totals" if refresh else "Loading uploads")
+        stats = _video_stats([v for _, v in uploads if re.fullmatch(r"[a-zA-Z0-9_-]+", v)]) if refresh and uploads else {}
+        captured = datetime.now().astimezone().isoformat(timespec="seconds")
+        for index, (local_id, video_id) in enumerate(uploads):
             label = f"#{local_id}"
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", video_id):
                 missing.append(label)
                 continue
             if service is None:
                 service = _service()
+            report_progress(20 + round(70 * index / len(uploads)), f"Checking watch data for video #{local_id}")
             try:
-                item = _measure(service, label, video_id, start, end)
+                counts = stats.get(video_id, {})
+                item = _measure(service, label, video_id, start, end, counts.get("runtime", 0))
+                if refresh:
+                    sources = service.reports().query(
+                        ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(),
+                        filters=f"video=={video_id}", dimensions="insightTrafficSourceType",
+                        metrics="views,estimatedMinutesWatched",
+                    ).execute().get("rows") or []
+                    snapshot[str(local_id)] = {
+                        "captured": captured, "start": str(start), "end": str(end),
+                        "counts": counts, "analytics": asdict(item) if item else None,
+                        "sources": sorted(sources, key=lambda row: row[1], reverse=True),
+                    }
             except Exception as error:
                 raise RuntimeError(f"YouTube Analytics failed for {label}: {error}") from error
             if item:
@@ -148,7 +225,27 @@ def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run
             else:
                 missing.append(label)
 
+    report_progress(95, "Saving the local performance report")
     report = _report(rows, missing, start, end, dry_run)
+    if snapshot:
+        report += "\n## Lifetime counts at " + captured + " (separate from Analytics)\n"
+        for key, record in snapshot.items():
+            views = record["counts"].get("viewCount")
+            report += f"\n- #{key} — {views if views is not None else 'unavailable'} views"
+            metrics = record["analytics"]
+            if metrics and metrics["intro"] is not None:
+                report += f". Approximate 30-second watch ratio in report window {metrics['intro']}%"
+        report += "\n\nDo not infer title performance or topic demand from raw view counts alone.\n"
+        report += "\n## Editorial checks on prior scripts (independent of viewer metrics)\n"
+        for key in snapshot:
+            script = json.loads(get_script_package(database_path, int(key)) or "{}")
+            checks = packaging_checks(script)
+            if checks:
+                report += f"\n- #{key} " + " ".join(checks[:2]) + "\n"
+        cache = database_path.with_name("youtube_performance.json")
+        temporary = cache.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(snapshot, indent=2), encoding="utf8")
+        temporary.replace(cache)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(report, encoding="utf-8")
     return output

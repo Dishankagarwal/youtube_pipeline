@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from yt_tier1_engine.db import (
     VIDEO_STATES,
+    audience_brief,
     approve_rendered_video,
     create_topic_video,
     get_asset_licenses,
@@ -39,6 +40,8 @@ from yt_tier1_engine.research import research_video
 from yt_tier1_engine.script_gen import generate_script, prepare_video
 from yt_tier1_engine.upload_yt import _prepare_metadata, youtube_credential_paths
 from yt_tier1_engine.usage import set_daily_limit, usage_summary
+from yt_tier1_engine.analytics_loop import saved_performance, write_feedback
+from yt_tier1_engine.packaging_judge import packaging_checks
 from yt_tier1_engine.validation import validate_topic
 
 LOGGER = logging.getLogger(__name__)
@@ -333,10 +336,20 @@ def _video_detail(state: DashboardState, video_id: int) -> dict[str, Any] | None
         return None
     dossier_json = get_research_dossier(state.database_path, video_id)
     script_json = get_script_package(state.database_path, video_id)
+    script = json.loads(script_json) if script_json else None
+    if script:
+        script["packaging_checks"] = packaging_checks(script)
     video_path = _rendered_media_path(state, video_id, "final.mp4")
     captions_path = _rendered_media_path(state, video_id, "captions.srt")
     preview = None
     thumbnails = []
+    fallback_scenes = []
+    if script and video_path:
+        fallback_scenes = [
+            scene["scene_id"] for scene in script.get("scenes", [])
+            if scene.get("visual_type") == "stock_video" and isinstance(scene.get("scene_id"), int)
+            and (video_path.parent / "visuals" / f"scene_{scene['scene_id']}_fallback.png").is_file()
+        ]
     if video.status in {"RENDERED", "QA_APPROVED"}:
         for index in (1, 2, 3):
             name = f"thumbnail_{index}.png"
@@ -355,9 +368,12 @@ def _video_detail(state: DashboardState, video_id: int) -> dict[str, Any] | None
     return {
         **video._asdict(),
         "upload_preview": preview,
+        "fallback_scenes": fallback_scenes,
+        "audience_brief": audience_brief(state.database_path, video_id),
         "thumbnails": thumbnails,
         "dossier": None if dossier_json is None else json.loads(dossier_json),
-        "script": None if script_json is None else json.loads(script_json),
+        "script": script,
+        "performance": saved_performance(state.database_path, video_id) if video.status == "UPLOADED" else None,
         "video_url": (
             f"/media/{video_id}/final.mp4"
             if video_path is not None
@@ -668,6 +684,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     raise ValueError("Missing daily limit.")
                 set_daily_limit(self.state.database_path, payload["daily_limit"])
                 self._send_json(200, usage_summary(self.state.database_path))
+                return
+            if path == "/api/actions/analytics":
+                database = self.state.database_path
+
+                def refresh(progress=None):
+                    return write_feedback(database, database.with_name("weekly_feedback.md"),
+                                          refresh=True, progress=progress)
+
+                job = self.state.jobs.submit("analytics", None, refresh, progress_action=refresh)
+                self._send_json(202, {"job": job})
                 return
             if path == "/api/actions/backup":
                 try:

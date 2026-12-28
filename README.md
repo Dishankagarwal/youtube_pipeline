@@ -49,7 +49,12 @@ take precedence). Configure `GEMINI_API_KEY` and `YOUTUBE_API_KEY` there or in t
 process environment.
 Benchmark-channel ingestion uses the YouTube Data API; feed ingestion can still
 run without a YouTube key. SEC requests require an identifying `SEC_USER_AGENT`
-contact string. Gemini scores candidates 1–10. Ingestion avoids duplicate source
+contact string. Gemini scores candidates 1–10. Automated discovery requires
+at least 7/10, a match in the US, UK (GB), Canada or Australia, a reason for
+viewer interest and an original angle. These are editorial filters. They cannot
+limit organic distribution by country or guarantee revenue. Manual and older
+topics remain available. The audience brief stays separate from factual evidence.
+Ingestion avoids duplicate source
 URLs and targets the configured evergreen/trending ratio; if one type is
 unavailable, it fills the requested limit from other eligible candidates when
 possible and reports that the target mix could not be met.
@@ -203,7 +208,25 @@ request may prompt for YouTube and Analytics read access.
 ```powershell
 python -m pip install -e ".[youtube]"
 python -m yt_tier1_engine analytics --days 28
+python -m yt_tier1_engine analytics --days 28 --refresh
 ```
+
+Select an uploaded story under **Video** and click **Refresh YouTube data** to
+update all uploads, equivalent to the second command. Opening the dashboard
+only reads the local snapshot. The refresh writes `youtube_performance.json`
+beside the database and updates weekly feedback for future scripts.
+Lifetime views, likes and comments can arrive before Analytics reports watch
+time, traffic sources or retention. The Analytics window ends yesterday.
+The 30-second watch ratio uses the nearest available retention sample.
+Use YouTube Studio for impressions and click-through rate.
+
+The Script and Video tabs flag possible mismatches between the title, first
+35 words and thumbnail text. These are local wording checks, not judgments
+about viewer response. Review all three options before choosing a thumbnail.
+Gate 1 highlights matching passages of 16 consecutive words across saved source
+excerpts, earlier scenes and up to 30 previous scripts. A match can be a valid
+quote. Check attribution, regional scope and original analysis even when there
+are no matches. At Gate 2, review the visuals, licensing and disclosure choice.
 
 The report covers the requested calendar days through yesterday for SQLite
 videos marked `UPLOADED`. It ranks average percentage viewed and identifies

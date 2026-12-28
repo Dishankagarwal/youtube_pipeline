@@ -75,6 +75,7 @@ class TopicCandidate(NamedTuple):
     raw_summary: str
     content_horizon: str
     tier1_relevance_score: int
+    audience_brief: dict | None = None
 
 
 class TTSSceneAsset(NamedTuple):
@@ -210,6 +211,12 @@ def initialize_database(database_path: str | Path) -> None:
             CREATE TABLE IF NOT EXISTS research_excerpts (
                 video_id INTEGER PRIMARY KEY REFERENCES videos(id),
                 excerpts_json TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS audience_briefs (
+                video_id INTEGER PRIMARY KEY REFERENCES videos(id),
+                brief_json TEXT NOT NULL
             )
         """)
         connection.execute("""
@@ -430,8 +437,30 @@ def save_discovered_topics(
             if topic_video is None:
                 continue
             _, video_id = topic_video
+            if candidate.audience_brief:
+                connection.execute(
+                    "INSERT INTO audience_briefs(video_id, brief_json) VALUES (?, ?)",
+                    (video_id, json.dumps(candidate.audience_brief)),
+                )
             video_ids.append(video_id)
     return video_ids
+
+
+def audience_brief(database_path: str | Path, video_id: int) -> dict | None:
+    with _connect(database_path) as db:
+        row = db.execute("SELECT brief_json FROM audience_briefs WHERE video_id=?", (video_id,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def recent_narrations(database_path: str | Path, video_id: int) -> list[tuple[int, str]]:
+    with _connect(database_path) as db:
+        rows = db.execute(
+            "SELECT video_id, script_json FROM script_packages JOIN videos ON videos.id=video_id "
+            "WHERE video_id != ? AND videos.status NOT IN ('FAILED','REJECTED') "
+            "ORDER BY video_id DESC LIMIT 30", (video_id,),
+        ).fetchall()
+    return [(key, " ".join(scene.get("narration", "") for scene in json.loads(raw).get("scenes", [])))
+            for key, raw in rows]
 
 
 def get_discovered_video(

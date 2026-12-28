@@ -119,6 +119,7 @@ def _build_parser() -> argparse.ArgumentParser:
     upload.add_argument("--output-dir", type=Path, default=Path("data/runs"))
     analytics = commands.add_parser("analytics", help="Write YouTube performance feedback")
     analytics.add_argument("--days", type=int, default=28)
+    analytics.add_argument("--refresh", action="store_true", help="Also refresh dashboard counts and traffic sources")
     analytics.add_argument("--output", type=Path, default=Path("data/weekly_feedback.md"))
     analytics.add_argument("--dry-run", action="store_true", help="Use offline sample metrics")
     return parser
@@ -142,7 +143,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "analytics":
             from yt_tier1_engine.analytics_loop import write_feedback
 
-            path = write_feedback(args.database, args.output, days=args.days, dry_run=args.dry_run)
+            path = write_feedback(args.database, args.output, days=args.days, dry_run=args.dry_run,
+                                  refresh=args.refresh)
             print(f"{'Dry run (sample)' if args.dry_run else 'YouTube'} feedback saved to {path}")
             return 0
 
@@ -192,7 +194,12 @@ def main(argv: list[str] | None = None) -> int:
                 **options,
             )
             print(f"Script package complete: {script_path}")
-            review = ScriptArtifact.model_validate_json(script_path.read_bytes()).editorial_review if script_path.is_file() else None
+            script = ScriptArtifact.model_validate_json(script_path.read_bytes()) if script_path.is_file() else None
+            for message in script.originality_checks if script else []:
+                print(f"Originality check: {message}")
+            for message in script.packaging_checks if script else []:
+                print(f"Packaging check: {message}")
+            review = script.editorial_review if script else None
             if review:
                 print(review.message)
                 if review.applied_corrections:

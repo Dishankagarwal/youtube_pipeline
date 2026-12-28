@@ -31,6 +31,14 @@ class ReviewTests(unittest.TestCase):
         self.item["narration"] = "Accuracy rose by 13.8% in 2024."
         self.assertEqual(self.check(self.finding).findings[0].verdict, "uncertain")
 
+    def test_explained_variance_cannot_be_generalized(self):
+        quote = "Family accounts for 92% of explained variance."
+        self.sources[0]["text"] = self.citation["quote"] = quote
+        self.item["narration"] = "Family accounts for 92% of the variance."
+        self.assertEqual(self.check(self.finding).status, "needs_review")
+        self.item["narration"] = quote
+        self.assertEqual(self.check(self.finding).status, "checked")
+
     def test_incomplete_or_duplicate_review_cannot_pass(self):
         for responses in ([], [self.finding] * 2):
             with self.assertRaises(ValueError):

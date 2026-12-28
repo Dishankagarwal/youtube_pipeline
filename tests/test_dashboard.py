@@ -386,6 +386,22 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self._request(endpoint, method="POST", payload={})[0], 409)
         prepare.assert_called_once()
 
+    @patch("yt_tier1_engine.dashboard.write_feedback")
+    def test_refresh_analytics_is_an_explicit_local_job(self, feedback):
+        endpoint = "/api/actions/analytics"
+        self.assertEqual(self._request(endpoint, method="POST", payload={}, local_origin=False)[0], 403)
+        feedback.assert_not_called()
+        feedback.return_value = self.database_path.with_name("weekly_feedback.md")
+        status, response, _ = self._request(endpoint, method="POST", payload={})
+        self.assertEqual(status, 202)
+        for _ in range(100):
+            job = self.jobs.get(response["job"]["job_id"])
+            if job["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.01)
+        self.assertEqual(job["status"], "succeeded")
+        self.assertTrue(feedback.call_args.kwargs["refresh"])
+
     def test_manual_topic_duplicate_is_reported_as_conflict(self) -> None:
         status, response, _ = self._request(
             "/api/topics",

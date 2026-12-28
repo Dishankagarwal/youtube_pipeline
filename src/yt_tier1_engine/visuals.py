@@ -72,6 +72,7 @@ class CommonsCandidate:
     attribution: str
     width: int
     height: int
+    subject: str = ""
 
 
 def _value(scene: Any, name: str) -> Any:
@@ -303,6 +304,7 @@ def _commons_candidates(data: dict[str, Any]) -> list[CommonsCandidate]:
                     for value in (title, artist, attribution_detail, license_name)
                     if value
                 ),
+                subject=title + " " + _metadata_text(metadata.get("ImageDescription")),
                 width=width,
                 height=height,
             )
@@ -442,8 +444,20 @@ def _query_commons_image(query: str) -> CommonsCandidate | None:
             }
         )
     )
+    def terms(text: str) -> set[str]:
+        return {word.rstrip("s") for word in re.findall(r"[a-z0-9]{2,}", text.lower())
+                if word not in {"file", "png", "jpg", "jpeg", "photo", "image", "the", "and", "of"}}
+
+    wanted = terms(normalized_query)
     candidates = _commons_candidates(data)
-    return candidates[0] if candidates else None
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda item: len(wanted & terms(item.subject)))
+    if wanted & terms(best.subject):
+        return best
+    # Single-word file names without descriptions offer too little evidence
+    # to overrule Commons search. Reject descriptive but unrelated results.
+    return next((item for item in candidates if len(terms(item.subject)) <= 1), None)
 
 
 def _query_stock(
@@ -881,7 +895,7 @@ def generate_cutaway(scene: Any, title: str, directory: Path) -> Path:
     return path
 
 
-def _illustration(index: int) -> Image.Image:
+def _illustration(index: int, subject: str = "") -> Image.Image:
     """Draw a technology motif on the right, keeping the left clear for copy."""
     accent, base = [
         ("#a9fb68", "#183e32"), ("#ffb654", "#50243d"), ("#6de7ff", "#162f68")
@@ -894,7 +908,28 @@ def _illustration(index: int) -> Image.Image:
         for y in range(8, 720, 32):
             draw.ellipse((x, y, x+2, y+2), fill="#435068")
     cx, cy = 950, 360
-    if index % 3 == 0:
+    if re.search(r"\bcameras?\b", subject, re.I):
+        # Camera, lens and phone silhouette at mobile thumbnail scale.
+        x = 1040 if index % 2 == 0 else 686
+        draw.rounded_rectangle((x, 85, x+202, 524), 36, "#0b1324", accent, 8)
+        draw.rounded_rectangle((x+66, 102, x+136, 115), 6, accent)
+        cx = 900 if index % 2 == 0 else 1024
+        draw.rounded_rectangle((cx-96, 214, cx+80, 320), 17, accent)
+        draw.rounded_rectangle((cx-215, 266, cx+215, 562), 38, "#0b1324", accent, 10)
+        draw.rounded_rectangle((cx-180, 300, cx-115, 320), 6, "#ffffff")
+        for r, color in [(133, accent), (115, "#29425b"), (99, "#0a1424"), (68, "#183050")]:
+            draw.ellipse((cx-r, 415-r, cx+r, 415+r), color)
+        draw.ellipse((cx-54, 353, cx-8, 399), "white")
+        draw.arc((cx-82, 333, cx+82, 497), 5, 80, accent, 7)
+    elif re.search(r"\b(ai|llms?|language models?)\b", subject, re.I):
+        # A conversation with an AI, with distinct visual emphasis per variant.
+        for x, y, width, color in [(680, 110, 420, "#f5f5ff"), (800, 350, 422, accent)]:
+            draw.rounded_rectangle((x, y, x+width, y+197), 42, color)
+            tip = x+55 if y == 110 else x+width-110
+            draw.polygon([(tip, y+190), (tip+54, y+190), (tip, y+242)], color)
+        draw.text((890, 202), "?", font=_font(150, True), anchor="mm", fill="#101729")
+        draw.text((1011, 440), "AI", font=_font(137, True), anchor="mm", fill="#101729")
+    elif index % 3 == 0:
         # Layered neural network
         layers = [
             [(cx + 119*(i-2), cy + 82*j - 41*(n-1)) for j in range(n)]
@@ -933,8 +968,8 @@ def _illustration(index: int) -> Image.Image:
     return image
 
 
-def _poster(text: str, index: int, *, thumbnail: bool) -> Image.Image:
-    image = _illustration(index)
+def _poster(text: str, index: int, *, thumbnail: bool, subject: str = "") -> Image.Image:
+    image = _illustration(index, subject)
     draw = ImageDraw.Draw(image)
     text = " ".join(text.split())
     for size in range(118 if thumbnail else 68, 15, -2):
@@ -963,6 +998,7 @@ def generate_thumbnails(*, script: Any, output_dir: str | Path) -> list[Path]:
     paths = []
     for index, concept in enumerate(concepts):
         path = destination / f"thumbnail_{index+1}.png"
-        _poster(str(_value(concept, "text_overlay")), index, thumbnail=True).save(path)
+        _poster(str(_value(concept, "text_overlay")), index, thumbnail=True,
+                subject=_optional_value(script, "selected_title", "") or "").save(path)
         paths.append(path)
     return paths
