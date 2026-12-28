@@ -12,6 +12,8 @@ from pathlib import Path
 
 from . import db
 
+BACKUP_SAVED = "Private GitHub backup saved"
+
 
 def _archive(database, output, rows):
     buffer = io.BytesIO()
@@ -88,6 +90,6 @@ def backup(database, output, rows):
                 raise
             api("/contents/" + name, {"message": "Archive weekly production " + rows[0]["slot"][:10],
                                       "content": base64.b64encode(data).decode()})
-        return "Private GitHub backup saved"
+        return BACKUP_SAVED
     except (OSError, ValueError, KeyError, TypeError):
         return "Backup failed. Verify vault access and local files."

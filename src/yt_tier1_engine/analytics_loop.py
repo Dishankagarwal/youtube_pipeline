@@ -247,5 +247,7 @@ def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run
         temporary.write_text(json.dumps(snapshot, indent=2), encoding="utf8")
         temporary.replace(cache)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(report, encoding="utf-8")
+    temporary = output.with_suffix(output.suffix + ".tmp")
+    temporary.write_text(report, encoding="utf-8")
+    temporary.replace(output)
     return output

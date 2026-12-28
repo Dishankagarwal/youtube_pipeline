@@ -348,9 +348,16 @@ function renderWeekly(rows, jobs) {
   button.disabled = active || !left.length;
   button.textContent = active ? "Production running" : !left.length ? "Week complete" :
     left.some(r => r.video_id) ? "Resume & schedule" : "Produce & schedule " + left.length;
+  const result = job?.result;
+  const cleanup = result?.cleanup;
+  const summary = [result?.analytics, result?.backup];
+  if (cleanup) {
+    summary.push(`Cleared ${cleanup.files} files · ${(cleanup.bytes / 1e6).toFixed(1)} MB freed`);
+    if (cleanup.skipped) summary.push("Some files kept because checks or cleanup failed");
+  } else if (result?.backup) summary.push("Cleanup skipped");
+  if (result?.held?.length) summary.push("Held for review " + result.held.join(", "));
   $("#weekly-progress").textContent = active ? (job.progress || 0) + "% · " + job.progress_message :
-    job?.error || (job?.result?.backup || "") +
-    (job?.result?.held?.length ? " · Held for review " + job.result.held.join(", ") : "");
+    job?.error || summary.filter(Boolean).join(" · ");
 }
 
 async function loadOverview() {

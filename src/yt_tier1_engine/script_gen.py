@@ -730,7 +730,7 @@ def prepare_video(
     api_key: str | None, output_dir: str | Path,
     progress_callback: Callable[[int, str], None] | None = None,
 ) -> Path:
-    """Run or resume through script review. Only a human can advance Gate 1."""
+    """Run or resume through script review."""
     report = progress_callback or (lambda _progress, _message: None)
     video = get_dashboard_video(database_path, video_id)
     if video is None or video.status not in {"DISCOVERED", "RESEARCHED"}:
@@ -746,6 +746,7 @@ def prepare_video(
     return generate_script(
         database_path=database_path, video_id=video_id, config_path=config_path,
         api_key=api_key, output_dir=output_dir, allow_uncorroborated=True,
+        weekly_feedback_path=Path(database_path).with_name("weekly_feedback.md"),
         progress_callback=lambda percent, message: report(40 + round(percent * 0.6), message),
     )
 

@@ -33,6 +33,7 @@ def batch(tmp_path, monkeypatch):
     monkeypatch.delenv("STORYFOUNDRY_VAULT_TOKEN", raising=False)
     service = MagicMock()
     monkeypatch.setattr(weekly, "_connect_channel", lambda: (service, "channel"))
+    monkeypatch.setattr(weekly.maintenance, "refresh_feedback", MagicMock(return_value="refreshed"))
     videos = service.videos.return_value
     videos.list.return_value.execute.return_value = {"items": [
         {"status": {"privacyStatus": "private", "uploadStatus": "processed"},
@@ -62,6 +63,26 @@ def batch(tmp_path, monkeypatch):
     monkeypatch.setattr(weekly.upload_yt, "build_upload_plan", MagicMock())
     monkeypatch.setattr(weekly.upload_yt, "upload_video", MagicMock(side_effect=upload))
     return database, service, script
+
+
+def test_maintenance_order(batch, tmp_path, monkeypatch):
+    database, _, _ = batch
+    events = []
+    weekly.maintenance.refresh_feedback.side_effect = lambda *a: events.append("analytics")
+    monkeypatch.setattr(weekly, "backup", lambda *a: events.append("backup") or vault.BACKUP_SAVED)
+    monkeypatch.setattr(weekly.maintenance, "cleanup", lambda *a: events.append("cleanup") or {"files": 3})
+    weekly.upload_yt.build_upload_plan.side_effect = lambda *a, **kw: events.append("plan")
+    result = weekly.run_weekly(database, None, tmp_path)
+    assert events == ["analytics", "plan", "plan", "plan", "backup", "cleanup"]
+    assert result["cleanup"]["files"] == 3
+
+
+def test_failed_backup_keeps_intermediates(batch, tmp_path, monkeypatch):
+    database, _, _ = batch
+    monkeypatch.setattr(weekly, "backup", lambda *a: "Backup failed")
+    monkeypatch.setattr(weekly.maintenance, "cleanup", MagicMock())
+    weekly.run_weekly(database, None, tmp_path)
+    weekly.maintenance.cleanup.assert_not_called()
 
 
 def test_once_per_slot(batch, tmp_path):

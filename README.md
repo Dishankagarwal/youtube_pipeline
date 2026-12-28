@@ -31,6 +31,22 @@ Studio manually before taking further action. An uncertain upload stays blocked
 to prevent duplicates. The SQLite schedule records the last confirmed state and
 does not track subsequent manual edits in Studio.
 
+### Automatic maintenance
+
+Starting a weekly batch refreshes the last 28 complete days of YouTube performance
+before scripting. A same-day report covering all uploads can be reused. If the API
+is unavailable, production continues with any saved report. The dashboard's
+manual refresh is still available. The laptop must be online for fresh data.
+
+After a successful weekly GitHub backup, cleanup checks previously uploaded
+projects, including older manual uploads. It verifies the local final video
+and confirms that YouTube processed the matching StoryFoundry upload and that
+it is public or scheduled. It removes only temporary scene clips listed in the
+render manifest and duplicate staging files with identical local originals.
+Final videos, original audio and visuals, scripts, captions, thumbnails and
+database backups stay on disk. The weekly panel reports the space reclaimed.
+No background timer runs while the laptop is off.
+
 ### Optional private GitHub backup
 
 Create a private repository initialized with a README. Set

@@ -9,6 +9,11 @@ and recovery. SQLite weekly_production reserves slots before work. Never reset
 an ambiguous uploading phase without checking Studio. The local worker owns
 production and optional private vault backups. GitHub Actions runs CI only.
 
+Weekly maintenance refreshes 28-day analytics before scripting. After a successful
+vault backup, it verifies local masters and processed StoryFoundry uploads before
+removing generated segments and byte-identical staging copies. Keep final videos
+and source assets. See maintenance.py and tests/test_maintenance.py.
+
 This file is the durable handoff for work on the YouTube Tier-1 Engine. Update it
 when project scope, implementation status, design decisions, or validation results
 change.

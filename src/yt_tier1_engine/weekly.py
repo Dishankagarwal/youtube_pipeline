@@ -6,9 +6,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import db, render, script_gen, upload_yt
+from . import db, maintenance, render, script_gen, upload_yt
 from .ingest import ingest_topics
-from .vault import backup
+from .vault import BACKUP_SAVED, backup
 
 UTC = timezone.utc
 
@@ -169,11 +169,16 @@ def _run(database, config, output, progress):
     pending = [row for row in rows if row["phase"] not in {"scheduled", "closed"}]
     held = []
     discovered = False
+    analytics = ""
     if pending:
         if os.getenv("TTS_PROVIDER", "").strip().lower() != "kokoro":
             raise RuntimeError("Weekly production requires local Kokoro narration.")
         progress(1, "Checking StoryFoundry authorization")
         service, channel = _connect_channel()
+        progress(2, "Checking the last 28 days of YouTube performance")
+        analytics = maintenance.refresh_feedback(
+            database, lambda p, m: progress(2 + round(p / 100), m))
+        progress(4, analytics)
         candidates = _candidates(database)
     for index, row in enumerate(pending):
         slot, vid = row["slot"], row["video_id"]
@@ -223,5 +228,13 @@ def _run(database, config, output, progress):
         _schedule(service, channel, youtube_id, slot, title)
         _mark(database, vid, "scheduled", youtube_id)
         row.update(video_id=vid, phase="scheduled", detail=youtube_id)
-    progress(99, "Checking private backup settings")
-    return {"held": held, "backup": backup(database, output, rows)}
+    progress(99, "Saving the private backup")
+    saved = backup(database, output, rows)
+    result = {"held": held, "backup": saved, "analytics": analytics}
+    if pending and saved == BACKUP_SAVED:
+        progress(99, "Verifying finished videos and clearing temporary clips")
+        try:
+            result["cleanup"] = maintenance.cleanup(database, output, service, channel)
+        except Exception:
+            result["cleanup"] = {"files": 0, "bytes": 0, "skipped": 1}
+    return result
