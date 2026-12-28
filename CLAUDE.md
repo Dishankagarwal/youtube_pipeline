@@ -1,5 +1,23 @@
 # Project context and development log
 
+## StoryFoundry 2.0 phases 3–9
+
+studio.py creates local artwork and visual checks. weekly.py runs these before
+automated QA. shorts.py exports caption-aligned edits and schedules them only
+with explicit weekly opt-in. Preserve story_shorts reservations across retries.
+An uncertain upload or caption insert needs Studio review. experiments.py
+compares sibling clips during analytics refresh. Only Shorts ranking can
+change automatically. agent_versions stores the latest evidence and
+strategy_changes records each version change. Never weaken the review gates.
+
+## StoryFoundry 2.0 phase 2
+
+Weekly supervision lives in team.py. Context-local assignments persist into
+agent_work. Roles are versioned software responsibilities, with separate review
+and explicit gates. Never treat a completed assignment as an approval. Director
+metadata shares script generation, and director.py compiles the final shot plan
+after corrections. Existing videos get read-only director previews.
+
 ## StoryFoundry 2.0 phase 1
 
 Weekly dashboard workers support cooperative pause, resume and stop. Keep

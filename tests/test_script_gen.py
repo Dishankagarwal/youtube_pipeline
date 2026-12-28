@@ -354,6 +354,31 @@ class ScriptGenerationTests(unittest.TestCase):
         self.assertEqual(len(prompts), 3)
         self.assertEqual(script["narration_word_count"], 1750)
 
+    @patch("yt_tier1_engine.script_gen.genai.Client")
+    def test_director_shares_script_call_and_preserves_story(self, factory):
+        from yt_tier1_engine import team
+        body = body_payload(self.hook)
+        body["scenes"][0]["direction"] = dict(layout="right", zoom="out",
+            transition="Match the door to the next frame", sound="Pause before the reveal")
+        generate = factory.return_value.models.generate_content
+        generate.side_effect = [SimpleNamespace(text=json.dumps(item)) for item in (
+            package_payload(self.hook), body,
+        )]
+        with team.supervise(self.database_path):
+            script = json.loads(self._prepare().read_text(encoding="utf8"))
+        self.assertEqual(generate.call_count, 2)
+        self.assertIn("creative director", generate.call_args.kwargs["contents"])
+        shots = script["creative_plan"]["shots"]
+        self.assertEqual(shots[0]["zoom"], "out")
+        self.assertEqual(shots[0]["layout"], "right")
+        self.assertEqual(sum(s["seconds"] for s in shots), script["estimated_seconds"])
+        self.assertEqual(shots[0]["start"], 0)
+        self.assertEqual(shots[-1]["purpose"], "Payoff")
+        self.assertEqual(len(script["creative_plan"]["shorts"]), 1)
+        self.assertEqual(script["scenes"][0]["narration"], body["scenes"][0]["narration"])
+        self.assertTrue({"writer", "director", "seo", "shorts"} <= {
+            work["role"] for work in team.overview(self.database_path)["history"]})
+
     def _replace_dossier(self, dossier: dict) -> None:
         connection = sqlite3.connect(self.database_path)
         try:

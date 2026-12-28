@@ -330,6 +330,21 @@ h1 {
 #weekly-controls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 #weekly-stop { color: #ffaca4; border-color: #87524b; }
 #weekly-progress { font-variant-numeric: tabular-nums; line-height: 1.6; }
+.team-panel { margin: 16px 0; }
+.team-panel summary { cursor: pointer; font-size: 16px; font-weight: 650; }
+.team-panel[open] > summary { margin-bottom: 20px; }
+#team-summary { display: inline-block; margin-left: 10px; color: var(--muted); font-size: 13px; }
+#team-roster { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(255px,100%),1fr)); gap: 12px; align-items: start; }
+.team-group { background: var(--panel-deep); padding: 14px; border-radius: 12px; }
+.team-member { padding: 11px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; font-size: 13px; }
+.team-member small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; }
+.team-member p { margin: 5px 0 0; line-height: 1.5; }
+.team-state { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.team-state.running, .team-state.completed { color: #c2ef74; }
+.team-state.warning, .team-state.held, .team-state.failed { color: #ffc070; }
+.team-log { margin-top: 18px; }
+#team-history { max-height: 300px; overflow: auto; margin-top: 12px; }
+#weekly-shorts { font: inherit; color: inherit; background: var(--panel-deep); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; margin: 0 0 12px 8px; }
 #weekly { margin: 16px 0; }
 #weekly .panel-heading { flex-wrap: wrap; }
 #weekly .panel-intro { font-size: 13px; }

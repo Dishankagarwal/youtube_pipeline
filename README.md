@@ -31,6 +31,59 @@ Studio manually before taking further action. An uncertain upload stays blocked
 to prevent duplicates. The SQLite schedule records the last confirmed state and
 does not track subsequent manual edits in Studio.
 
+### Production team and creative direction
+
+Open Discover → **Production team** for the weekly roster, Gemini request count,
+recent assignments, decisions, versions, and cumulative outcomes. The SQLite
+`agent_work` table stores job history and timings. The interface shows the latest
+60 entries. A task's completion measures execution, not factual quality or viewer
+response. The manager is a local coordinator. Roles share existing Gemini calls,
+local tools and authorized services. No new credentials are required.
+
+The manager checks evidence coverage and originality, routes targeted corrections
+through the existing reviewer, and holds unsupported scripts. Two Gate 1 holds
+in the last five other decisions add more conservative drafting guidance.
+Existing usage limits, approval checks and upload guards remain active.
+
+Open a script or video and expand **Creative director**. New script packages
+include estimated scene timing, shot briefs, camera and layout choices, sound
+and transition notes, and up to three Shorts candidates with distinct evidence.
+FFmpeg uses planned zoom direction. Remotion also uses layout. Sound and cut
+notes are editorial guidance. No Shorts are exported or published by this step.
+Older scripts get a read-only preview. The team history starts with the first
+weekly run after this upgrade.
+
+### StoryFoundry studio and Shorts
+
+Preview a finished local video without uploading or using AI credits.
+
+```powershell
+python -m yt_tier1_engine studio-preview --video-id 8 --count 3
+```
+
+Use an ID with a saved script, final MP4 and matching SRT. The default output
+is `data/studio-preview/8/`. It includes channel artwork, sample cutaways,
+three thumbnails, checks on the original master and captioned vertical edits.
+Channel artwork stays local. Weekly production samples frames every three
+seconds and checks for blank frames, prolonged freezes, excessive fallback
+artwork and low thumbnail contrast. See `visual_quality.json` in the run folder.
+These checks cannot judge factual accuracy or predict click-through rates.
+
+In Discover, **Additional public Shorts** defaults to Off. Choose up to two
+or three per upcoming documentary before starting the weekly job. This also
+applies to upcoming stories already scheduled for that week. The first edit
+plan is kept on retry. Each Short uses 15–59 seconds of the finished story
+and releases 4, 21 or 27 hours after the parent. Fewer may qualify. An
+uncertain insert stops retries for that story. Check YouTube Studio before
+any manual recovery. A failed edit does not block the documentary backup.
+
+Live analytics refresh checks up to 60 scheduled edits. Ranking can favor
+question scenes when at least five stories have comparable pairs, each clip
+has 100 views including 50 from the US, GB, CA or AU, the median retention
+gap reaches eight percentage points and at least 80% of pairs agree. The
+reverse signal restores standard ranking. This is observational evidence.
+It never changes the approval gates, source material or publishing permissions.
+
 ### Controlling weekly production
 
 The weekly panel shows elapsed time, the current step, and the active Gemini

@@ -22,6 +22,7 @@ from yt_tier1_engine.db import (
     transition_video,
 )
 from yt_tier1_engine.script_gen import ScriptArtifact
+from yt_tier1_engine import team
 from yt_tier1_engine.tts import SceneAudio, generate_scene_audio
 from yt_tier1_engine.visuals import (
     SceneVisual,
@@ -183,13 +184,15 @@ def _beat_count(seconds: float) -> int:
     return max(math.ceil(seconds / 8), round(seconds / VISUAL_BEAT_SECONDS))
 
 
-def _zoompan_filter(beat_seconds: float = 12.0, fps: int = 30) -> str:
+def _zoompan_filter(beat_seconds: float = 12.0, fps: int = 30, *, reverse=False) -> str:
     if beat_seconds <= 0 or fps <= 0:
         raise ValueError("Visual beat duration and frame rate must be positive.")
     beat_frames = round(beat_seconds * fps)
     if beat_frames < 1:
         raise ValueError("Visual beat duration must contain at least one frame.")
     beat_index = f"mod(floor(on/{beat_frames}),2)"
+    if reverse:
+        beat_index = f"1-{beat_index}"
     within_beat = f"mod(on,{beat_frames})"
     zoom = (
         f"if(eq({beat_index},0),"
@@ -209,6 +212,7 @@ def render_scene_segment(
     visual: SceneVisual,
     duration: float,
     output_path: Path,
+    zoom_out: bool = False,
 ) -> Path:
     if audio.scene_id != visual.scene_id:
         raise ValueError("Scene audio and visual IDs do not match.")
@@ -218,7 +222,7 @@ def render_scene_segment(
         raise ValueError("FFmpeg scene rendering requires a visual asset path.")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     beat = duration / _beat_count(duration)
-    zoompan = _zoompan_filter(beat) if visual.cutaway else _zoompan_filter()
+    zoompan = _zoompan_filter(beat if visual.cutaway else 12.0, reverse=zoom_out)
     if visual.is_video:
         visual_filter = (
             "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,"
@@ -243,7 +247,8 @@ def render_scene_segment(
         time = f"min(T+0.4,{duration - 0.4})"
         mask = f"255*clip(({beat/2}-abs(mod({time},{2*beat})-{1.5*beat}))/0.4,0,1)"
         visual_filter = visual_filter.removesuffix("[v]") + (
-            f"[base];[2:v]scale=1920:1080,setsar=1,format=yuv420p[art];"
+            f"[base];[2:v]scale=1996:1124,crop=1920:1080:x='38+38*sin(t*0.35)':y=22,"
+            "setsar=1,format=yuv420p[art];"
             f"nullsrc=s=16x16:r=30:d={duration:.3f},geq=lum='{mask}':cb='{mask}':cr='{mask}',"
             "scale=1920:1080:flags=neighbor[mask];[base][art][mask]maskedmerge[v]"
         )
@@ -537,6 +542,8 @@ def build_remotion_manifest(
     scenes: list[dict[str, Any]] = []
     audio_start_frame = 0
     layout_names = ("left", "right", "center")
+    plan = getattr(script, "creative_plan", None)
+    shots = {s.scene_id: s for s in plan.shots} if plan else {}
     for scene_index, track in enumerate(audio_tracks):
         scene_id = track.scene_id
         scene = script_scenes[scene_id]
@@ -623,6 +630,7 @@ def build_remotion_manifest(
             else:
                 on_screen_text = "Visual context for this story"
         key_takeaway = str(getattr(scene, "key_takeaway", "") or "").strip()
+        shot = shots.get(scene_id)
 
         scenes.append(
             {
@@ -646,8 +654,8 @@ def build_remotion_manifest(
                 "chartSpec": chart_spec,
                 "sourceAttribution": attribution,
                 "sourceUrl": source_url,
-                "layout": layout_names[scene_index % len(layout_names)],
-                "zoomDirection": "in" if scene_index % 2 == 0 else "out",
+                "layout": shot.layout if shot else layout_names[scene_index % len(layout_names)],
+                "zoomDirection": shot.zoom if shot else "in" if scene_index % 2 == 0 else "out",
             }
         )
         audio_start_frame += audio_frames
@@ -674,7 +682,7 @@ def build_remotion_manifest(
                     "durationInFrames": end - start,
                     "cutawayPath": art_path if beat_index % 2 else None,
                     "layout": layout_names[
-                        (scene_index + beat_index) % len(layout_names)
+                        (layout_names.index(scene["layout"]) + beat_index) % len(layout_names)
                     ],
                     "zoomDirection": direction,
                     "beatIndex": beat_index,
@@ -868,8 +876,13 @@ def preview_scene(
     ) if p.is_file() and p.stat().st_size), None)
     if media is None and engine == "ffmpeg":
         raise ValueError("FFmpeg preview requires an existing scene visual.")
-    visual = SceneVisual(scene_id, media, bool(media and media.suffix == ".mp4"),
-                         generate_cutaway(scene, script.selected_title, out))
+    if getattr(script, "creative_plan", None):
+        from .studio import cutaway
+        artwork = out / f"cutaway_{scene_id}.png"
+        cutaway(scene, script.selected_title, script.scenes.index(scene), len(script.scenes)).save(artwork)
+    else:
+        artwork = generate_cutaway(scene, script.selected_title, out)
+    visual = SceneVisual(scene_id, media, bool(media and media.suffix == ".mp4"), artwork)
     path = out / "preview.mp4"
     if engine == "remotion":
         captions = out / "captions.srt"
@@ -939,7 +952,7 @@ def build_approved_video(
         raise ValueError("Research dossier must contain a JSON object.")
 
     report(10, "Generating scene visuals and charts")
-    visuals = render_scene_visuals(
+    visuals = team.delegate("visual", video_id, "Build visual assets and charts", render_scene_visuals,
         database_path=database_path,
         video_id=video_id,
         script=script,
@@ -951,9 +964,10 @@ def build_approved_video(
         ),
     )
     report(32, "Creating thumbnail options")
-    thumbnails = generate_thumbnails(script=script, output_dir=run_directory)
+    thumbnails = team.delegate("thumbnail", video_id, "Create three thumbnail options",
+                               generate_thumbnails, script=script, output_dir=run_directory)
     report(37, "Generating narration audio for each scene")
-    audio_tracks = generate_scene_audio(
+    audio_tracks = team.delegate("sound", video_id, "Produce scene narration", generate_scene_audio,
         database_path=database_path,
         video_id=video_id,
         scenes=script.scenes,
@@ -1012,6 +1026,7 @@ def build_approved_video(
     else:
         segments_directory = run_directory / "segments"
         segments: list[Path] = []
+        planned = {s.scene_id: s for s in script.creative_plan.shots} if script.creative_plan else {}
         report(67, "Rendering video scenes with FFmpeg")
         for index, audio in enumerate(audio_tracks, start=1):
             segment_path = segments_directory / f"scene_{audio.scene_id}.mp4"
@@ -1021,6 +1036,7 @@ def build_approved_video(
                     visual=visuals[audio.scene_id],
                     duration=durations[audio.scene_id],
                     output_path=segment_path,
+                    **({"zoom_out": planned[audio.scene_id].zoom == "out"} if audio.scene_id in planned else {}),
                 )
             )
             report(67 + round(20 * index / len(audio_tracks)), f"Rendered scene {index}/{len(audio_tracks)}")

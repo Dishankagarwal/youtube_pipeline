@@ -251,6 +251,24 @@ class RenderWorkflowTests(unittest.TestCase):
             (self.root / "remotion_assets" / "visual_001.png").exists()
         )
 
+    def test_directed_layout_and_motion_reach_the_renderers(self):
+        media = self.root / "scene.mp3"
+        media.write_bytes(b"test")
+        captions = self.root / "captions.srt"
+        captions.write_text("1\n00:00:00,000 --> 00:00:01,000\nTest.\n", encoding="utf8")
+        shot = SimpleNamespace(scene_id=1, layout="right", zoom="out")
+        scene = SimpleNamespace(scene_id=1, visual_type="callout_card", visual_brief="Object",
+                                chart_spec=None, source_urls=[])
+        script = SimpleNamespace(scenes=[scene], selected_title="Test",
+                                 creative_plan=SimpleNamespace(shots=[shot]))
+        manifest = build_remotion_manifest(
+            script=script, audio_tracks=[SceneAudio(1, media, "Test", 4, "mock")],
+            durations={1: 4.0}, visuals={1: SceneVisual(1, None, False)},
+            captions_path=captions, public_dir=self.root / "assets")
+        self.assertEqual(manifest["visualBeats"][0]["layout"], "right")
+        self.assertEqual(manifest["visualBeats"][0]["zoomDirection"], "out")
+        self.assertNotEqual(_zoompan_filter(reverse=True), _zoompan_filter())
+
     def test_preview_requires_matching_cached_narration(self) -> None:
         with self.assertRaisesRegex(ValueError, "cached narration"):
             preview_scene(self.database_path, self.video_id, 1, self.root / "runs", "ffmpeg")

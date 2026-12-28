@@ -164,6 +164,7 @@ function renderStepNavigation() {
   $("#queue-guide").replaceChildren(node("span", "guide-dot"), document.createTextNode(content.queueGuide));
   $("#hero-banner").hidden = state.activeStep !== "discover";
   $("#weekly").hidden = state.activeStep !== "discover";
+  $("#team").hidden = state.activeStep !== "discover";
   $("#metrics").hidden = state.activeStep !== "discover";
   $("#add-panel").hidden = state.activeStep !== "discover";
   $("#step-content").setAttribute("aria-labelledby", `step-${state.activeStep}`);
@@ -338,7 +339,8 @@ $("#weekly-start").onclick = async () => {
   $("#weekly-start").disabled = true;
   try {
     await request("/api/actions/weekly", {
-      method: "POST", body: JSON.stringify({schedule: true, week: $("#weekly-start").dataset.week}),
+      method: "POST", body: JSON.stringify({schedule: true, week: $("#weekly-start").dataset.week,
+        shorts: Number($("#weekly-shorts").value)}),
     });
   } catch (error) {
     showToast(error.message, true);
@@ -376,17 +378,27 @@ function renderWeekly(rows, jobs) {
     const card = node("div");
     card.append(node("strong", "", format.format(new Date(row.slot))),
       document.createTextNode((row.video_id ? "#" + row.video_id + " · " : "") + row.phase));
+    for (const edit of row.shorts || []) {
+      card.append(node("small", "", "Short · " + format.format(new Date(edit.slot)) + " · " + edit.phase));
+    }
     return card;
   }));
   const left = rows.filter(r => !["scheduled", "closed"].includes(r.phase));
   const button = $("#weekly-start");
   button.dataset.week = rows[0].slot;
-  button.disabled = active || !left.length;
-  button.textContent = active ? "Production " + (job.control || job.status) : !left.length ? "Week complete" :
+  const extra = $("#weekly-shorts");
+  extra.disabled = active;
+  extra.onchange = () => renderWeekly(rows, jobs);
+  button.disabled = active || (!left.length && !(Number(extra.value) &&
+    rows.some(r => r.phase === "scheduled" && Date.parse(r.slot) > Date.now())));
+  button.textContent = active ? "Production " + (job.control || job.status) : !left.length ?
+    (button.disabled ? "Week complete" : "Schedule Shorts") :
     left.some(r => r.video_id) ? "Resume & schedule" : "Produce & schedule " + left.length;
   const result = job?.result;
   const cleanup = result?.cleanup;
   const summary = [result?.analytics, result?.backup];
+  if (result?.shorts) summary.push(result.shorts + " Shorts scheduled");
+  if (result?.shorts_review?.length) summary.push("Check Shorts in Studio for #" + result.shorts_review.join(", #"));
   if (cleanup) {
     summary.push(`Cleared ${cleanup.files} files · ${(cleanup.bytes / 1e6).toFixed(1)} MB freed`);
     if (cleanup.skipped) summary.push("Some files kept because checks or cleanup failed");
@@ -396,6 +408,56 @@ function renderWeekly(rows, jobs) {
     (job.progress || 0) + "% · " + job.progress_message + " · " + jobTiming(job) :
     job?.status === "stopped" ? job.progress_message : job?.error || summary.filter(Boolean).join(" · ");
 }
+
+let teamSnapshot = "";
+async function loadTeam() {
+  if (!$("#team").open || $("#team").hidden) return;
+  try {
+    const data = await request("/api/team");
+    const key = JSON.stringify(data);
+    if (key === teamSnapshot) return;
+    const names = new Map(data.roster.map(a => [a.role, a.name]));
+    const groups = new Map();
+    for (const agent of data.roster) {
+      if (!groups.has(agent.group)) {
+        const group = node("section", "team-group");
+        group.append(node("h3", "eyebrow", agent.group));
+        groups.set(agent.group, group);
+      }
+      const latest = agent.latest;
+      const row = node("article", "team-member");
+      const head = node("div", "job-top");
+      const status = latest?.status || "idle";
+      head.append(node("strong", "", agent.name), node("span", "team-state " + status, status));
+      const t = agent.totals;
+      row.append(head, node("small", "", agent.engine + " · v" + agent.version));
+      if (latest) row.append(node("p", "", (latest.video_id ? "#" + latest.video_id + " · " : "") + latest.assignment));
+      if (t.attempts) row.append(node("small", "",
+        `${t.completed}/${t.attempts} completed · ${t.held} held · ${t.failed} failed · avg ${(t.average_ms / 1000).toFixed(1)}s`));
+      groups.get(agent.group).append(row);
+    }
+    $("#team-roster").replaceChildren(...groups.values());
+    const log = $("#team-history");
+    log.replaceChildren();
+    log.append(node("p", "", data.experiment));
+    if (!data.history.length) log.append(node("p", "", "Activity will appear with the next weekly run."));
+    for (const work of data.history) {
+      const item = node("article", "team-member");
+      const video = work.video_id ? " · #" + work.video_id : "";
+      item.append(node("small", "", new Date(work.started_at).toLocaleString() + " · " +
+        names.get(work.role) + " v" + work.version + video + " · " + work.status));
+      item.append(node("p", "", [work.assignment, work.decision].filter(Boolean).join(" · ")));
+      log.append(item);
+    }
+    const budget = data.limit === null ? data.requests : data.requests + "/" + data.limit;
+    $("#team-summary").textContent = data.roster.length + " roles · " + budget + " Gemini requests today";
+    teamSnapshot = key;
+  } catch {
+    $("#team-summary").textContent = "Team history unavailable";
+    teamSnapshot = "";
+  }
+}
+$("#team").addEventListener("toggle", loadTeam);
 
 async function loadOverview() {
   try {
@@ -415,6 +477,7 @@ async function loadOverview() {
     updateCredentials(data.credentials);
     renderJobs(data.jobs);
     renderStepNavigation();
+    void loadTeam();
     const visible = state.videos.filter((video) =>
       STEP_CONTENT[state.activeStep].statuses.includes(video.status),
     );
@@ -475,6 +538,25 @@ function renderDetail(data) {
   titleBlock.append(meta);
   header.append(titleBlock);
   content.append(header);
+  if (data.script?.creative_plan) {
+    const plan = data.script.creative_plan;
+    const panel = disclosure("Creative director · " + plan.shots.length + " scenes");
+    panel.append(node("p", "", data.script.plan_preview ?
+      "Preview based on a saved script. The existing video is unchanged." :
+      "Planned timing and editorial cues. Final narration timing may vary."));
+    if (plan.shorts.length) panel.append(node("p", "", "Shorts candidates · scenes " + plan.shorts.join(", ")));
+    for (const note of plan.notes) panel.append(node("p", "review-banner", note));
+    for (const shot of plan.shots) {
+      const card = node("article", "scene-card");
+      const at = Math.floor(shot.start / 60) + ":" + String(shot.start % 60).padStart(2, "0");
+      card.append(node("strong", "", `${at} · Scene ${shot.scene_id} · ${shot.purpose}`),
+        node("p", "scene-text", shot.visual),
+        node("p", "scene-visual", `Text ${shot.layout} · Zoom ${shot.zoom} · ${shot.transition}`),
+        node("p", "scene-visual", "Audio · " + shot.sound));
+      panel.append(card);
+    }
+    content.append(panel);
+  }
   if (data.audience_brief) {
     const brief = data.audience_brief;
     const audience = section("Intended audience · " + brief.markets.join(" / "));

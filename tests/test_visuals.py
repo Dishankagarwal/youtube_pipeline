@@ -368,6 +368,8 @@ class VisualsTests(unittest.TestCase):
             all(call.kwargs["fontweight"] == "bold" for call in annotate.call_args_list)
         )
         self.assertEqual(_chart_value_label(15000, "USD"), "$15,000.0")
+        self.assertEqual(_chart_value_label(0.99, "USD"), "$0.99")
+        self.assertEqual(_chart_value_label(2.99, "$"), "$2.99")
 
     def test_chart_and_callout_visuals_are_full_hd_pngs(self) -> None:
         chart_scene = SimpleNamespace(

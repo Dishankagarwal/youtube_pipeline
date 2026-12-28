@@ -42,6 +42,7 @@ from yt_tier1_engine.upload_yt import _prepare_metadata, youtube_credential_path
 from yt_tier1_engine.usage import set_daily_limit, usage_summary
 from yt_tier1_engine.analytics_loop import saved_performance, write_feedback
 from yt_tier1_engine import weekly
+from yt_tier1_engine import director, team
 from yt_tier1_engine import job_control
 from yt_tier1_engine.packaging_judge import packaging_checks
 from yt_tier1_engine.validation import validate_topic
@@ -403,6 +404,13 @@ def _video_detail(state: DashboardState, video_id: int) -> dict[str, Any] | None
     script = json.loads(script_json) if script_json else None
     if script:
         script["packaging_checks"] = packaging_checks(script)
+        if script.get("scenes") and not script.get("creative_plan"):
+            # Read-only preview for older projects. Never rewrite an approved script.
+            try:
+                script["creative_plan"] = director.plan(script).model_dump()
+                script["plan_preview"] = True
+            except (KeyError, TypeError, ValueError, AttributeError):
+                pass
     video_path = _rendered_media_path(state, video_id, "final.mp4")
     captions_path = _rendered_media_path(state, video_id, "captions.srt")
     preview = None
@@ -531,6 +539,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/overview":
                 self._send_json(200, _overview(self.state))
+                return
+            if path == "/api/team":
+                self._send_json(200, team.overview(self.state.database_path))
                 return
             if path == "/api/health":
                 self._send_json(200, _system_health(self.state))
@@ -762,12 +773,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if payload.get("schedule") is not True:
                     raise ValueError("Explicit weekly scheduling authorization required.")
                 week = weekly.overview(self.state.database_path)[0]["slot"]
+                shorts_count = payload.get("shorts", 0)
+                if type(shorts_count) is not int or shorts_count not in (0, 2, 3):
+                    raise ValueError("Choose 0, 2 or 3 Shorts.")
                 if payload.get("week") != week:
                     raise ValueError("Refresh the dashboard to confirm this week's release times.")
 
                 def produce(progress=None):
                     return weekly.run_weekly(self.state.database_path, self.state.config_path,
-                                             self.state.output_dir, progress, week=week)
+                                             self.state.output_dir, progress, week=week, shorts_count=shorts_count)
 
                 job = self.state.jobs.submit("weekly", None, produce, progress_action=produce)
                 self._send_json(202, {"job": job})

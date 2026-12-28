@@ -168,6 +168,12 @@ class DashboardTests(unittest.TestCase):
             response = error
         return response.status, response.read(), dict(response.headers.items())
 
+    def test_team_history_read_only(self):
+        status, team, _ = self._request("/api/team")
+        self.assertEqual(status, 200)
+        self.assertEqual(team["history"], [])
+        self.assertIn("director", {row["role"] for row in team["roster"]})
+
     def test_dashboard_assets_and_overview_are_served(self) -> None:
         status, page, headers = self._request("/")
         self.assertEqual(status, 200)

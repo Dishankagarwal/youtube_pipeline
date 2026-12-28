@@ -6,9 +6,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import db, maintenance, render, script_gen, upload_yt
+from . import db, maintenance, render, script_gen, upload_yt, team
 from .ingest import ingest_topics
-from .job_control import checkpoint
+from .job_control import checkpoint, Stopped
 from .vault import BACKUP_SAVED, backup
 
 UTC = timezone.utc
@@ -37,6 +37,9 @@ def overview(database, now=None):
                 "slot": slot, "phase": "open" if release > now + timedelta(minutes=10) else "closed",
                 "video_id": None, "detail": "",
             })
+            if row and row["phase"] == "scheduled":
+                result[-1]["shorts"] = [dict(item) for item in con.execute(
+                    "SELECT * FROM story_shorts WHERE video_id=? ORDER BY slot", (row["video_id"],))]
     return result
 
 
@@ -112,14 +115,6 @@ def _schedule(service, channel, youtube_id, slot, title):
         raise RuntimeError("Schedule unconfirmed. Check Studio.")
 
 
-def _supported(script):
-    review = script.editorial_review
-    return (review and review.status == "checked" and not script.originality_checks
-            and script.scenes and script.source_urls
-            and all(f.verdict == "supported" for f in review.findings)
-            and {f.scene_id for f in review.findings} == {0, *(s.scene_id for s in script.scenes)})
-
-
 def _produce(database, config, output, vid, report):
     state = db.get_upload_record(database, vid)["status"]
     if state in {"DISCOVERED", "RESEARCHED"}:
@@ -128,7 +123,7 @@ def _produce(database, config, output, vid, report):
                                  progress_callback=lambda p, m: report(p * .35, m))
         state = db.get_upload_record(database, vid)["status"]
     script = script_gen.ScriptArtifact.model_validate_json(db.get_script_package(database, vid))
-    if not _supported(script):
+    if not team.evaluate_script(vid, script):
         _mark(database, vid, "held", "Needs evidence or originality review")
         return None
     if state == "PACKAGED":
@@ -137,7 +132,8 @@ def _produce(database, config, output, vid, report):
         state = "SCRIPT_APPROVED"
     if state == "SCRIPT_APPROVED":
         _mark(database, vid, "rendering")
-        render.build_approved_video(database_path=database, video_id=vid, output_dir=output,
+        team.delegate("production", vid, "Assemble documentary", render.build_approved_video,
+                      database_path=database, video_id=vid, output_dir=output,
                                     progress_callback=lambda p, m: report(35 + p * .45, m))
         state = db.get_upload_record(database, vid)["status"]
     if state not in {"RENDERED", "QA_APPROVED"}:
@@ -145,32 +141,56 @@ def _produce(database, config, output, vid, report):
     report(81, "Checking final video, captions and thumbnails")
     folder = Path(output) / str(vid)
     captions = folder / "captions.srt"
-    render._verify_outputs(folder / "final.mp4", captions, [folder / f"thumbnail_{i}.png" for i in (1, 2, 3)])
+    team.delegate("judge", vid, "Verify streams, captions and thumbnails", render._verify_outputs,
+                  folder / "final.mp4", captions, [folder / f"thumbnail_{i}.png" for i in (1, 2, 3)])
     if not upload_yt._chapters([s.model_dump() for s in script.scenes], captions):
+        team.decision(vid, "Gate 2", "Hold for caption or chapter timing review.", "held", "judge")
         _mark(database, vid, "held", "Review caption alignment or chapter timing")
         return None
+    if (folder / "final.mp4").is_file():
+        from .studio import quality
+        audit = team.delegate("judge", vid, "Inspect rendered frames and thumbnail readability", quality, folder, script)
+        if audit["issues"]:
+            reason = ", ".join(audit["issues"])
+            team.decision(vid, "Visual quality", reason, "held", "judge")
+            _mark(database, vid, "held", reason)
+            return None
+        team.decision(vid, "Visual quality", ", ".join(audit["warnings"]) or "Frame checks passed",
+                      "warning" if audit["warnings"] else "completed", "judge")
+    else:
+        audit = None
     if state == "RENDERED":
         checkpoint()
-        choice = min((1, 2, 3), key=lambda i: sum(f"Thumbnail {i} " in flag for flag in script.packaging_checks))
+        choice = audit["choice"] if audit else 1
         db.approve_rendered_video(database, vid, notes="Weekly automatic evidence and media checks",
                                   synthetic_disclosure=True, made_for_kids=False, thumbnail_index=choice)
+        team.decision(vid, "Gate 2", f"Media checks passed. Selected thumbnail {choice}.", role="judge")
     return script
 
 
-def run_weekly(database, config, output, progress=None, *, week=None):
+def run_weekly(database, config, output, progress=None, *, week=None, shorts_count=0):
+    if type(shorts_count) is not int or shorts_count not in (0,2,3):
+        raise ValueError("Select 0, 2 or 3 Shorts per documentary.")
     if week and week != overview(database)[0]["slot"]:
         raise RuntimeError("The production week changed. Refresh the schedule before starting.")
     # Request Windows idle-sleep prevention only while this worker is busy.
     awake = ctypes.windll.kernel32.SetThreadExecutionState if os.name == "nt" else None
     previous = awake(0x80000001) if awake else None
     try:
-        return _run(database, config, output, progress)
+        with team.supervise(database) as outcome:
+            result = _run(database, config, output, progress, shorts_count)
+            outcome["decision"] = f"{len(result['held'])} held for review. {result['backup']}"
+            if result["shorts_review"]:
+                outcome["decision"] += f" Review Shorts for {result['shorts_review']}."
+            if result["held"] or result["shorts_review"] or result["backup"] != BACKUP_SAVED:
+                outcome["status"] = "warning"
+            return result
     finally:
         if previous:
             awake(previous)
 
 
-def _run(database, config, output, progress):
+def _run(database, config, output, progress, shorts_count=0):
     progress = progress or (lambda p, m: None)
     rows = overview(database)
     pending = [row for row in rows if row["phase"] not in {"scheduled", "closed"}]
@@ -183,8 +203,10 @@ def _run(database, config, output, progress):
         progress(1, "Checking StoryFoundry authorization")
         service, channel = _connect_channel()
         progress(2, "Checking the last 28 days of YouTube performance")
-        analytics = maintenance.refresh_feedback(
+        analytics = team.delegate("performance", None, "Refresh the 28-day audience report", maintenance.refresh_feedback,
             database, lambda p, m: progress(2 + round(p / 100), m))
+        team.decision(None, "Performance feedback", analytics or "No analytics returned",
+                      "warning" if not analytics or "unavailable" in analytics else "completed")
         progress(4, analytics)
         candidates = _candidates(database)
     for index, row in enumerate(pending):
@@ -202,7 +224,8 @@ def _run(database, config, output, progress):
             if vid is None:
                 if not candidates and not discovered and len(held) < 3:
                     discovered = True
-                    ingest_topics(database_path=database, config_path=config, limit=10,
+                    team.delegate("trends", None, "Discover new topics", ingest_topics,
+                                  database_path=database, config_path=config, limit=10,
                                   gemini_api_key=os.getenv("GEMINI_API_KEY"),
                                   youtube_api_key=os.getenv("YOUTUBE_API_KEY"),
                                   sec_user_agent=os.getenv("SEC_USER_AGENT"),
@@ -215,36 +238,69 @@ def _run(database, config, output, progress):
                 with db._connect(database) as con:
                     con.execute("INSERT INTO weekly_production(video_id,slot,phase) VALUES(?,?,'preparing')",
                                 (vid, slot))
+            team.decision(vid, "Assign production", f"Prepare release for {slot}.")
             script = _produce(database, config, output, vid, report)
             if script is None:
                 held.append(vid)
                 vid = None
                 continue
             report(84, "Uploading privately with thumbnail and English captions")
-            upload_yt.build_upload_plan(database, vid, output_dir=output, privacy="private")
+            team.delegate("seo", vid, "Validate metadata, citations and chapters",
+                          upload_yt.build_upload_plan, database, vid, output_dir=output, privacy="private")
             checkpoint()
             _future(slot)
             with db._connect(database) as con:
                 if not con.execute("""UPDATE weekly_production SET phase='uploading'
                         WHERE video_id=? AND slot=? AND phase IN ('preparing','rendering')""", (vid, slot)).rowcount:
                     raise RuntimeError("Another upload already started.")
-            upload_yt.upload_video(database, vid, output_dir=output, service=service,
+            team.delegate("publisher", vid, "Upload privately with captions and thumbnail",
+                          upload_yt.upload_video, database, vid, output_dir=output, service=service,
                                    tags=[script.selected_title, "technology", "documentary"], require_attachments=True)
             _mark(database, vid, "processing")
             break
         report(94, "Waiting for YouTube processing and English captions")
         youtube_id = db.get_upload_record(database, vid)["youtube_video_id"]
         title = script_gen.ScriptArtifact.model_validate_json(db.get_script_package(database, vid)).selected_title
-        _schedule(service, channel, youtube_id, slot, title)
+        team.delegate("publisher", vid, "Confirm processing and schedule release",
+                      _schedule, service, channel, youtube_id, slot, title)
         _mark(database, vid, "scheduled", youtube_id)
         row.update(video_id=vid, phase="scheduled", detail=youtube_id)
+    short_total = 0
+    shorts_review = []
+    if shorts_count:
+        from .shorts import publish, records
+        if not pending:
+            service = None
+        for row in rows:
+            if row["phase"] != "scheduled" or datetime.fromisoformat(row["slot"]) <= datetime.now(UTC):
+                continue
+            progress(99, f"Creating and scheduling vertical edits for #{row['video_id']}")
+            try:
+                if service is None:
+                    service, channel = _connect_channel()
+                team.delegate("shorts", row["video_id"], "Edit and schedule vertical stories",
+                    publish, database, output, row, shorts_count, service, channel)
+            except Stopped:
+                raise
+            except Exception:
+                # The documentary is scheduled. Preserve its backup even if an edit fails.
+                shorts_review.append(row["video_id"])
+            row["shorts"] = records(database,row["video_id"])
+            scheduled = sum(item["phase"]=="scheduled" for item in row["shorts"])
+            short_total += scheduled
+            if scheduled < shorts_count and row["video_id"] not in shorts_review:
+                shorts_review.append(row["video_id"])
     progress(99, "Saving the private backup")
-    saved = backup(database, output, rows)
-    result = {"held": held, "backup": saved, "analytics": analytics}
+    with team.assignment("storage", None, "Archive weekly deliverables") as archive:
+        saved = backup(database, output, rows)
+        archive.update(status="completed" if saved == BACKUP_SAVED else "warning", decision=saved)
+    result = {"held": held, "backup": saved, "analytics": analytics, "shorts": short_total,
+              "shorts_review": shorts_review}
     if pending and saved == BACKUP_SAVED:
         progress(99, "Verifying finished videos and clearing temporary clips")
         try:
-            result["cleanup"] = maintenance.cleanup(database, output, service, channel)
+            result["cleanup"] = team.delegate("storage", None, "Clean verified temporary files",
+                                              maintenance.cleanup, database, output, service, channel)
         except Exception:
             result["cleanup"] = {"files": 0, "bytes": 0, "skipped": 1}
     return result

@@ -615,7 +615,8 @@ def ingest_topics(
         round_index += 1
 
     report(35, f"Asking Gemini to score {len(candidates_to_score)} candidate topics")
-    scored = score_candidates(
+    from . import team
+    scored = team.delegate("audience", None, "Score topics against target markets", score_candidates,
         candidates_to_score,
         api_key=gemini_api_key,
         model=config["models"]["scoring"],

@@ -227,6 +227,22 @@ def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run
 
     report_progress(95, "Saving the local performance report")
     report = _report(rows, missing, start, end, dry_run)
+    if refresh and not dry_run and service is not None:
+        from . import experiments
+        from .job_control import Stopped
+        try:
+            version, evidence = experiments.refresh(database_path, service, start, end)
+        except Stopped:
+            raise
+        except Exception:
+            report += "\n## Shorts\nShorts metrics unavailable. Ranking unchanged.\n"
+        else:
+            report += "\n## Shorts\n" + experiments.summary(version, evidence) + "\n"
+            for s in evidence["samples"]:
+                report += (f"\n- #{s['video_id']} scene {s['scene']} · {s['views']} views · "
+                           f"{s['retention']:.1f}% watched · {s['market_views']} target-market views · "
+                           f"{s['subscribers']} subscribers")
+            report += "\n"
     if snapshot:
         report += "\n## Lifetime counts at " + captured + " (separate from Analytics)\n"
         for key, record in snapshot.items():

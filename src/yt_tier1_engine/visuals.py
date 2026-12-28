@@ -746,8 +746,9 @@ def _render_chart(scene: Any, selected_title: str, dossier: dict[str, Any], path
         spine.set_color("#435064")
     urls = _source_urls(scene, dossier)
     footer = "Sources: " + " | ".join(urls[:3])
-    figure.text(0.06, 0.035, footer[:260], color="#a6b5c7", fontsize=14, wrap=True)
-    figure.subplots_adjust(left=0.08, right=0.97, top=0.90, bottom=0.18)
+    # Allow for the renderer's 10% zoom with an off-centre camera.
+    figure.text(0.10, 0.09, footer[:260], color="#a6b5c7", fontsize=14, wrap=True)
+    figure.subplots_adjust(left=0.15, right=0.90, top=0.81, bottom=0.21)
     path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(path, dpi=100, facecolor=figure.get_facecolor())
     plt.close(figure)
@@ -758,7 +759,7 @@ def _chart_value_label(value: float, unit: str) -> str:
     if normalized_unit in {"%", "percent", "percentage"}:
         return f"{value:,.1f}%"
     if normalized_unit in {"$", "usd"}:
-        return f"${value:,.1f}"
+        return f"${value:,.1f}" if float(value).is_integer() else f"${value:,.2f}"
     return f"{value:,.1f}"
 
 
@@ -845,7 +846,12 @@ def render_scene_visuals(
         )
         if scene_id in generated or scene_id < 1:
             raise ValueError("Script scene IDs must be unique positive integers.")
-        cutaway = generate_cutaway(scene, selected_title, visual_directory)
+        if getattr(script, "creative_plan", None):
+            from .studio import cutaway as artwork
+            cutaway = visual_directory / f"cutaway_{scene_id}.png"
+            artwork(scene, selected_title, index-1, len(scenes)).save(cutaway)
+        else:
+            cutaway = generate_cutaway(scene, selected_title, visual_directory)
         if visual_type == "stock_video":
             path = fetch_stock_clip(
                 database_path=database_path,
@@ -998,7 +1004,9 @@ def generate_thumbnails(*, script: Any, output_dir: str | Path) -> list[Path]:
     paths = []
     for index, concept in enumerate(concepts):
         path = destination / f"thumbnail_{index+1}.png"
-        _poster(str(_value(concept, "text_overlay")), index, thumbnail=True,
-                subject=_optional_value(script, "selected_title", "") or "").save(path)
+        from .studio import poster
+        image, _ = poster(str(_value(concept, "text_overlay")), index,
+                          _optional_value(script, "selected_title", "") or "")
+        image.save(path)
         paths.append(path)
     return paths
