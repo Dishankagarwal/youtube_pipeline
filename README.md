@@ -34,9 +34,11 @@ does not track subsequent manual edits in Studio.
 ### Optional private GitHub backup
 
 Create a private repository initialized with a README. Set
-`STORYFOUNDRY_VAULT_REPO=owner/storyfoundry-vault` and
-`STORYFOUNDRY_VAULT_TOKEN` in the local ignored `.env`. Use a fine-grained
-token with Contents read/write for that repository alone. Restart the dashboard.
+`STORYFOUNDRY_VAULT_REPO=owner/storyfoundry-vault` in the local ignored `.env`.
+Set `STORYFOUNDRY_VAULT_AUTH=git` to use the owner's saved GitHub login through
+Git Credential Manager. Alternatively, `STORYFOUNDRY_VAULT_TOKEN` takes priority
+if set to a fine-grained token with Contents read/write for that repository alone.
+Restart the dashboard after changing settings.
 On batch completion, the laptop checks repository visibility and saves a ZIP
 under `weekly/` containing the schedule, scripts with sources, credits, SRTs
 and thumbnails. No MP4, raw database or OAuth files are backed up. Local files

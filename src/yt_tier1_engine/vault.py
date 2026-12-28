@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -33,13 +34,36 @@ def _archive(database, output, rows):
     return buffer.getvalue()
 
 
+def _git_token(owner):
+    """Use the owner's existing GitHub sign-in without prompting a background job."""
+    result = subprocess.run(
+        ["git", "-c", "credential.interactive=false", "credential", "fill"],
+        input=f"protocol=https\nhost=github.com\nusername={owner}\n\n",
+        text=True, capture_output=True, timeout=20,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    if result.returncode:
+        return None
+    fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    if fields.get("username", "").lower() == owner.lower():
+        return fields.get("password")
+    return None
+
+
 def backup(database, output, rows):
     repo = os.getenv("STORYFOUNDRY_VAULT_REPO")
     token = os.getenv("STORYFOUNDRY_VAULT_TOKEN")
     if not repo and not token:
         return "GitHub backup off"
-    if not token or not repo or not re.fullmatch(r"[\w-]+/[\w.-]+", repo, re.ASCII):
+    if not repo or not re.fullmatch(r"[\w-]+/[\w.-]+", repo, re.ASCII):
         return "Backup skipped. Check vault configuration."
+    if not token and os.getenv("STORYFOUNDRY_VAULT_AUTH") == "git":
+        try:
+            token = _git_token(repo.split("/")[0])
+        except (OSError, subprocess.TimeoutExpired):
+            return "Backup failed. Check Git Credential Manager."
+    if not token:
+        return "Backup skipped. Check vault configuration and GitHub sign-in."
 
     def api(path="", body=None):
         request = urllib.request.Request(

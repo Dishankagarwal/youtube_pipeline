@@ -156,6 +156,21 @@ def test_private_snapshot_put(monkeypatch):
     assert put.full_url.startswith("https://api.github.com/repos/owner/repo/contents/weekly/2027-01-03-")
 
 
+def test_git_login_requires_opt_in_and_matching_owner(monkeypatch):
+    monkeypatch.setenv("STORYFOUNDRY_VAULT_REPO", "owner/repo")
+    monkeypatch.delenv("STORYFOUNDRY_VAULT_TOKEN", raising=False)
+    monkeypatch.delenv("STORYFOUNDRY_VAULT_AUTH", raising=False)
+    run = MagicMock(return_value=SimpleNamespace(returncode=0, stdout="username=other\npassword=fake\n"))
+    monkeypatch.setattr(vault.subprocess, "run", run)
+    assert "skipped" in vault.backup(None, None, [])
+    run.assert_not_called()
+    monkeypatch.setenv("STORYFOUNDRY_VAULT_AUTH", "git")
+    assert "skipped" in vault.backup(None, None, [])
+    assert "username=owner" in run.call_args.kwargs["input"]
+    run.return_value.stdout = "username=owner\npassword=fake\n"
+    assert vault._git_token("owner") == "fake"
+
+
 def test_public_backup_refused(monkeypatch):
     monkeypatch.setenv("STORYFOUNDRY_VAULT_REPO", "owner/repo")
     monkeypatch.setenv("STORYFOUNDRY_VAULT_TOKEN", "fake")
