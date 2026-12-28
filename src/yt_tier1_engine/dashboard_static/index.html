@@ -171,6 +171,11 @@
         <div id="weekly-slots"></div>
         <p class="weekly-note">Checks 28 days of YouTube performance before writing. After backup, clears temporary clips and duplicate media for verified uploads. Finished videos stay on this laptop.</p>
         <div id="weekly-progress" role="status"></div>
+        <div id="weekly-controls" class="job-actions" hidden>
+          <button id="weekly-pause" class="button button-secondary" type="button">Pause</button>
+          <button id="weekly-stop" class="button button-secondary" type="button">Stop production</button>
+        </div>
+        <p class="weekly-note" id="weekly-safety" hidden>Pausing and stopping take effect at a safe step. Uploads already in progress can finish. Existing YouTube schedules stay in place.</p>
       </section>
       <section id="metrics" class="metrics" aria-label="Your pipeline at a glance">
         <article class="metric-card metric-total">

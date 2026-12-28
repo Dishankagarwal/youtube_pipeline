@@ -326,6 +326,10 @@ h1 {
 }
 .left-column, .right-column { min-width: 0; display: grid; align-content: start; gap: 17px; }
 #weekly .weekly-note { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 12px 0 0; }
+#weekly-controls[hidden], #weekly-safety[hidden] { display: none; }
+#weekly-controls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+#weekly-stop { color: #ffaca4; border-color: #87524b; }
+#weekly-progress { font-variant-numeric: tabular-nums; line-height: 1.6; }
 #weekly { margin: 16px 0; }
 #weekly .panel-heading { flex-wrap: wrap; }
 #weekly .panel-intro { font-size: 13px; }

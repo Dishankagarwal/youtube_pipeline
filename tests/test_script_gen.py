@@ -289,6 +289,71 @@ class ScriptGenerationTests(unittest.TestCase):
         self.assertTrue(script["scenes"][5]["narration"].endswith("25%."))
         self.assertIn("Correction checks failed", script["adjustments"][-1])
 
+    def _documentary(self, *, bad_ref=False, quota=False, limit=None, full=False):
+        from yt_tier1_engine.usage import set_daily_limit
+        set_daily_limit(self.database_path, limit)
+        self.dossier["claims"].extend(
+            dict(self.dossier["claims"][0], claim=f"Additional documented decision {i}.")
+            for i in range(3)
+        )
+        self._replace_dossier(self.dossier)
+        body = body_payload(self.hook)
+        if full:
+            for scene in body["scenes"]:
+                scene["narration"] += " extra" * 35
+        additions = []
+        for index in range(3):
+            scene = dict(body["scenes"][6], scene_id=index + 1,
+                         narration=" ".join(f"detail{index}word{n}" for n in range(115)),
+                         claim_refs=["unknown" if bad_ref else "fact_2"])
+            additions.append({"after_scene_id": 2 + index, "scene": scene})
+        responses = [package_payload(self.hook), body]
+        if not full and limit is None:
+            responses.append(RuntimeError("quota") if quota else {"additions": additions})
+        responses.append({"findings": []})
+        with patch("yt_tier1_engine.script_gen.genai.Client") as factory, patch(
+            "yt_tier1_engine.script_gen.research_excerpts",
+            return_value=[{"url": "https://example.org/filing", "text": "Source evidence."}],
+        ):
+            generate = factory.return_value.models.generate_content
+            generate.side_effect = [r if isinstance(r, Exception) else SimpleNamespace(text=json.dumps(r))
+                                    for r in responses]
+            script = json.loads(self._prepare().read_text(encoding="utf8"))
+            return script, [call.kwargs["contents"] for call in generate.call_args_list]
+
+    def test_documentary_inserts_before_review_preserving_beginning_and_end(self):
+        script, prompts = self._documentary()
+        self.assertEqual(len(prompts), 4)
+        self.assertIn("10-12 minute documentary", prompts[1])
+        self.assertIn("1,650-1,980", prompts[1])
+        self.assertIn("detail0word0", prompts[-1])
+        self.assertEqual(script["narration_word_count"], 1745)
+        self.assertEqual(script["estimated_seconds"], 635)
+        self.assertEqual([s["scene_id"] for s in script["scenes"]], list(range(1, 14)))
+        self.assertTrue(script["scenes"][0]["narration"].startswith(self.hook))
+        self.assertEqual(script["scenes"][-1]["narration"], body_payload(self.hook)["scenes"][-1]["narration"])
+        self.assertEqual(script["editorial_review"]["status"], "unavailable")
+
+    def test_unknown_expansion_claim_preserves_original_for_review(self):
+        script, prompts = self._documentary(bad_ref=True)
+        self.assertEqual(script["narration_word_count"], 1400)
+        self.assertNotIn("detail0word0", prompts[-1])
+
+    def test_expansion_quota_keeps_original(self):
+        script, prompts = self._documentary(quota=True)
+        self.assertEqual(len(prompts), 4)
+        self.assertEqual(len(script["scenes"]), 10)
+
+    def test_optional_expansion_reserves_review_request(self):
+        script, prompts = self._documentary(limit=3)
+        self.assertEqual(len(prompts), 3)
+        self.assertIn("reserve", script["adjustments"][0])
+
+    def test_full_documentary_does_not_request_expansion(self):
+        script, prompts = self._documentary(full=True)
+        self.assertEqual(len(prompts), 3)
+        self.assertEqual(script["narration_word_count"], 1750)
+
     def _replace_dossier(self, dossier: dict) -> None:
         connection = sqlite3.connect(self.database_path)
         try:

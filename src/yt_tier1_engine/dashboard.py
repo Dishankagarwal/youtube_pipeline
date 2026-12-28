@@ -42,6 +42,7 @@ from yt_tier1_engine.upload_yt import _prepare_metadata, youtube_credential_path
 from yt_tier1_engine.usage import set_daily_limit, usage_summary
 from yt_tier1_engine.analytics_loop import saved_performance, write_feedback
 from yt_tier1_engine import weekly
+from yt_tier1_engine import job_control
 from yt_tier1_engine.packaging_judge import packaging_checks
 from yt_tier1_engine.validation import validate_topic
 
@@ -81,6 +82,7 @@ class JobManager:
             ],
         ] = {}
         self._lock = threading.Lock()
+        self._condition = threading.Condition(self._lock)
         self._executor = ThreadPoolExecutor(
             max_workers=1,
             thread_name_prefix="yt-tier1-job",
@@ -114,6 +116,9 @@ class JobManager:
                 "retry_of": retry_of,
                 "retryable": operation != "weekly",
                 "status": "queued",
+                "control": None,
+                "request": None,
+                "stage_started_at": None,
                 "progress": None,
                 "progress_message": "Queued",
                 "created_at": _utc_now(),
@@ -126,24 +131,66 @@ class JobManager:
         self._executor.submit(self._run, job_id, action, progress_action)
         return self.get(job_id)
 
+    def control(self, job_id, command):
+        with self._condition:
+            job = self._jobs.get(job_id)
+            if not job:
+                raise LookupError("Job not found.")
+            if job["operation"] != "weekly" or job["status"] not in ("queued", "running"):
+                raise RuntimeError("Only active weekly production can be controlled.")
+            if job["control"] == "stopping":
+                raise RuntimeError("Production is already stopping.")
+            if command == "resume" and job["control"] in ("paused", "pausing"):
+                job["control"] = None
+            elif command == "pause" and not job["control"]:
+                job["control"] = "pausing"
+            elif command == "stop":
+                job["control"] = "stopping"
+                if job["status"] == "queued":
+                    job.update(status="stopped", completed_at=_utc_now(), control=None,
+                               progress_message="Stopped before starting")
+                    self._actions.pop(job_id, None)
+            else:
+                raise RuntimeError("The job state changed. Refresh and try again.")
+            self._condition.notify_all()
+            return dict(job)
+
+    def _checkpoint(self, job_id, *, waiting=False, clear_request=False, **details):
+        with self._condition:
+            job = self._jobs[job_id]
+            if clear_request:
+                job["request"] = None
+            while not waiting and job["control"] in ("pausing", "paused"):
+                job["control"] = "paused"
+                self._condition.wait()
+            if job["control"] == "stopping":
+                raise job_control.Stopped()
+            if details:
+                job["request"] = dict(details, started_at=_utc_now())
+
     def _run(
         self,
         job_id: str,
         action: Callable[[], Any],
         progress_action: Callable[[Callable[[int, str], None]], Any] | None,
     ) -> None:
-        self._update(
-            job_id,
-            status="running",
-            started_at=_utc_now(),
-            progress=0 if progress_action else None,
-            progress_message="Starting" if progress_action else "Working",
-        )
+        with self._lock:
+            job = self._jobs[job_id]
+            if job["status"] == "stopped":
+                return
+            now = _utc_now()
+            job.update(status="running", started_at=now, stage_started_at=now,
+                       progress=0 if progress_action else None,
+                       progress_message="Starting" if progress_action else "Working")
+        token = job_control.current.set(partial(self._checkpoint, job_id))
         try:
+            job_control.checkpoint()
             if progress_action:
                 def report(progress: int, message: str) -> None:
+                    job_control.checkpoint()
                     self._update(
                         job_id,
+                        stage_started_at=_utc_now(),
                         progress=max(0, min(99, int(progress))),
                         progress_message=message,
                     )
@@ -151,6 +198,12 @@ class JobManager:
                 result = _serialize_result(progress_action(report))
             else:
                 result = _serialize_result(action())
+        except job_control.Stopped:
+            self._update(job_id, status="stopped", control=None, request=None,
+                         completed_at=_utc_now(), retryable=False,
+                         progress_message="Stopped. Saved work is available for the next run.")
+            with self._lock:
+                self._actions.pop(job_id, None)
         except Exception as error:
             error_text = f"{type(error).__name__}: {error}"
             LOGGER.error("Dashboard job %s failed: %s", job_id, error_text)
@@ -158,6 +211,7 @@ class JobManager:
             self._update(
                 job_id,
                 status="failed",
+                control=None, request=None,
                 progress_message=f"Stopped during: {current.get('progress_message', 'work')}",
                 completed_at=_utc_now(),
                 error=error_text,
@@ -166,6 +220,7 @@ class JobManager:
             self._update(
                 job_id,
                 status="succeeded",
+                control=None, request=None,
                 progress=100,
                 progress_message="Complete",
                 completed_at=_utc_now(),
@@ -174,6 +229,8 @@ class JobManager:
             )
             with self._lock:
                 self._actions.pop(job_id, None)
+        finally:
+            job_control.current.reset(token)
 
     def _update(self, job_id: str, **changes: Any) -> None:
         with self._lock:
@@ -219,6 +276,11 @@ class JobManager:
             raise
 
     def close(self) -> None:
+        with self._condition:
+            for job in self._jobs.values():
+                if job["operation"] == "weekly" and job["status"] in ("queued", "running"):
+                    job["control"] = "stopping"
+            self._condition.notify_all()
         self._executor.shutdown(wait=True)
 
 
@@ -727,6 +789,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self._send_json(500, {"error": "Backup failed. Check disk space and write permissions."})
                     return
                 self._send_json(201, {"verified": True})
+                return
+            control = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/(pause|resume|stop)", path)
+            if control:
+                job = self.state.jobs.control(*control.groups())
+                self._send_json(200, {"job": job})
                 return
             retry_match = re.fullmatch(r"/api/jobs/([a-f0-9]{32})/retry", path)
             if retry_match:

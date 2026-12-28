@@ -3,6 +3,10 @@ niche:
   initial_focus: "Computing, semiconductors, and technology company decisions"
   target_countries: ["US", "GB", "CA", "AU"]
 
+documentary:
+  words_per_minute: 165
+  expand_short_drafts: true
+
 ingestion:
   evergreen_ratio: 0.70
   trending_ratio: 0.30

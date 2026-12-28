@@ -31,6 +31,22 @@ Studio manually before taking further action. An uncertain upload stays blocked
 to prevent duplicates. The SQLite schedule records the last confirmed state and
 does not track subsequent manual edits in Studio.
 
+### Controlling weekly production
+
+The weekly panel shows elapsed time, the current step, and the active Gemini
+model and attempt. Each Gemini attempt has a three-minute deadline. A timeout
+advances to the next configured model if the task allows fallback. Single-attempt
+reviews and optional expansion keep their request limits. A request already
+sent to Google may consume quota even if its result is discarded.
+
+**Pause** waits for a safe boundary. **Resume** continues in the same session.
+**Stop production** ends the batch without shutting down the dashboard.
+A render operation or private upload already in progress can finish first.
+Existing YouTube schedules remain active. Opening the dashboard never starts
+production. Use **Resume & schedule** to continue the current week's saved slots
+after a stop or restart. The worker reuses matching checkpoints automatically
+and blocks unconfirmed uploads for inspection in YouTube Studio.
+
 ### Automatic maintenance
 
 Starting a weekly batch refreshes the last 28 complete days of YouTube performance
@@ -189,7 +205,15 @@ python -m yt_tier1_engine draft --video-id 1 --allow-uncorroborated
 
 `draft` requires a saved `RESEARCHED` dossier and `GEMINI_API_KEY`. It runs a
 packaging pass first (three title options, three thumbnail concepts, and a
-75–90-word hook), then a body pass targeting 1,300–1,600 words. Word count is
+75–90-word hook), then a four-act documentary targeting 10–12 minutes.
+The default estimate of 165 spoken words per minute gives a target of
+1,650–1,980 words. Adjust `documentary.words_per_minute` in
+`config/niche_config.yaml` if narration speed changes. Actual runtime varies.
+Short drafts can use one optional Gemini call before review to insert sourced
+scenes while preserving the opening and ending. This requires a reviewer, source
+excerpts, at least four distinct non-chart facts, room within 24 scenes and
+budget for review. Set `documentary.expand_short_drafts` to false to skip it.
+An unavailable or invalid expansion leaves the original draft intact. Word count is
 informational and shown during Gate 1 review; any non-empty narration can be
 approved by a human if its script checks pass. Scene claim
 references and source URLs are derived from the dossier; chart specifications

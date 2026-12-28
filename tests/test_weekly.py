@@ -85,6 +85,22 @@ def test_failed_backup_keeps_intermediates(batch, tmp_path, monkeypatch):
     weekly.maintenance.cleanup.assert_not_called()
 
 
+def test_stop_before_upload_then_resume(batch, tmp_path):
+    from yt_tier1_engine.job_control import Stopped
+    database, _, _ = batch
+    def stop(percent, message):
+        if "Uploading privately" in message:
+            raise Stopped()
+    with pytest.raises(Stopped):
+        weekly.run_weekly(database, None, tmp_path, stop)
+    vid = weekly.overview(database)[0]["video_id"]
+    assert db.get_upload_record(database, vid)["status"] == "QA_APPROVED"
+    weekly.upload_yt.upload_video.assert_not_called()
+    weekly.run_weekly(database, None, tmp_path)
+    assert weekly.upload_yt.upload_video.call_count == 3
+    assert weekly.overview(database)[0]["video_id"] == vid
+
+
 def test_once_per_slot(batch, tmp_path):
     database, service, _ = batch
     for _ in range(2):

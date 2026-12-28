@@ -187,6 +187,21 @@ function hostname(value) {
   try { return new URL(value).hostname; } catch { return value; }
 }
 
+function elapsed(start, end) {
+  const seconds = Math.max(0, Math.floor(((end ? Date.parse(end) : Date.now()) - Date.parse(start)) / 1000));
+  return Math.floor(seconds / 60) + "m " + String(seconds % 60).padStart(2, "0") + "s";
+}
+
+function jobTiming(job) {
+  if (!job.started_at) return "Waiting for the worker";
+  const parts = ["Total " + elapsed(job.started_at, job.completed_at)];
+  if (!job.completed_at && job.stage_started_at) parts.push("Step " + elapsed(job.stage_started_at));
+  const req = job.request;
+  if (req) parts.push(req.task, req.model, "Model " + req.model_number + "/" + req.model_count,
+    "Attempt " + req.attempt, "Request " + elapsed(req.started_at) + " / " + req.timeout_seconds + "s");
+  return parts.join(" · ");
+}
+
 function renderJobs(jobs) {
   const list = $("#jobs-list");
   list.replaceChildren();
@@ -201,9 +216,11 @@ function renderJobs(jobs) {
     const top = node("div", "job-top");
     top.append(
       node("span", "job-name", `${job.operation}${job.video_id ? ` · video #${job.video_id}` : ""}`),
-      node("span", `job-status ${job.status}`, job.status),
+      node("span", `job-status ${job.status}`, job.control || job.status),
     );
     row.append(top, node("p", "job-time", new Date(job.created_at).toLocaleString()));
+    if (job.started_at) row.append(node("p", "job-message", jobTiming(job)));
+    if (job.status === "stopped") row.append(node("p", "job-message", job.progress_message));
     if (job.status === "queued" || job.status === "running") {
       const progressBlock = node("div", "job-progress-block");
       const progressLine = node("div", "job-progress-line");
@@ -329,9 +346,28 @@ $("#weekly-start").onclick = async () => {
   await loadOverview();
 };
 
+async function controlWeekly(job, command) {
+  $("#weekly-stop").disabled = $("#weekly-pause").disabled = true;
+  try {
+    await request(`/api/jobs/${job.job_id}/${command}`, {method: "POST", body: "{}"});
+  } catch (error) {
+    showToast(error.message, true);
+  }
+  await loadOverview();
+}
+
 function renderWeekly(rows, jobs) {
   const job = jobs.find(j => j.operation === "weekly");
   const active = ["queued", "running"].includes(job?.status);
+  $("#weekly-controls").hidden = $("#weekly-safety").hidden = !active;
+  if (active) {
+    const paused = ["paused", "pausing"].includes(job.control);
+    const pause = $("#weekly-pause");
+    pause.textContent = paused ? "Resume" : "Pause";
+    pause.disabled = $("#weekly-stop").disabled = job.control === "stopping";
+    pause.onclick = () => controlWeekly(job, paused ? "resume" : "pause");
+    $("#weekly-stop").onclick = () => controlWeekly(job, "stop");
+  }
   const format = new Intl.DateTimeFormat("en-US", {
     weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
     timeZone: "America/New_York", timeZoneName: "short",
@@ -346,7 +382,7 @@ function renderWeekly(rows, jobs) {
   const button = $("#weekly-start");
   button.dataset.week = rows[0].slot;
   button.disabled = active || !left.length;
-  button.textContent = active ? "Production running" : !left.length ? "Week complete" :
+  button.textContent = active ? "Production " + (job.control || job.status) : !left.length ? "Week complete" :
     left.some(r => r.video_id) ? "Resume & schedule" : "Produce & schedule " + left.length;
   const result = job?.result;
   const cleanup = result?.cleanup;
@@ -356,8 +392,9 @@ function renderWeekly(rows, jobs) {
     if (cleanup.skipped) summary.push("Some files kept because checks or cleanup failed");
   } else if (result?.backup) summary.push("Cleanup skipped");
   if (result?.held?.length) summary.push("Held for review " + result.held.join(", "));
-  $("#weekly-progress").textContent = active ? (job.progress || 0) + "% · " + job.progress_message :
-    job?.error || summary.filter(Boolean).join(" · ");
+  $("#weekly-progress").textContent = active ?
+    (job.progress || 0) + "% · " + job.progress_message + " · " + jobTiming(job) :
+    job?.status === "stopped" ? job.progress_message : job?.error || summary.filter(Boolean).join(" · ");
 }
 
 async function loadOverview() {
@@ -876,6 +913,11 @@ function renderScript(content, script) {
     content.append(panel);
   }
   const packageSection = section("Script package");
+  if (script.estimated_seconds) {
+    const seconds = script.estimated_seconds;
+    const duration = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    packageSection.append(node("p", "", `Estimated narration ${duration} · Target 10–12 min`));
+  }
   packageSection.append(node("p", "", `Selected title: ${script.selected_title || "—"} · ${script.narration_word_count || 0} narration words · ${script.format_style || "format not set"}`));
   if (script.hook_30s_text) {
     packageSection.append(node("h4", "subsection-title", "Opening hook"));

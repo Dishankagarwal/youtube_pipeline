@@ -1,5 +1,18 @@
 # Project context and development log
 
+## StoryFoundry 2.0 phase 1
+
+Weekly dashboard workers support cooperative pause, resume and stop. Keep
+checkpoints before external actions and outside upload bookkeeping. Gemini
+attempts have a 180-second deadline and discard late responses. Resume
+interrupted weekly slots only on explicit operator action.
+
+## Documentary length
+
+New scripts aim for 10–12 minutes at a configurable 165 wpm. The target is
+advisory. One optional insert-only pass precedes normal evidence review. The
+dashboard shows estimated narration time. No TTS speed or rendering changes.
+
 ## Weekly production
 
 The Discover panel now has a separate opt-in weekly action. It authorizes

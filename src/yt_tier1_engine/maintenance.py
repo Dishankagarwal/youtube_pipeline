@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from . import analytics_loop, db, render
+from .job_control import Stopped
 
 
 def refresh_feedback(database, progress):
@@ -26,6 +27,8 @@ def refresh_feedback(database, progress):
         pass
     try:
         analytics_loop.write_feedback(database, report, days=28, refresh=True, progress=progress)
+    except Stopped:
+        raise
     except Exception:
         # A quota error or an unavailable Analytics API must not stop production.
         return "Analytics unavailable · using saved feedback" if report.is_file() else "Analytics unavailable · no feedback"

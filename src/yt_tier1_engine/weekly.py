@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from . import db, maintenance, render, script_gen, upload_yt
 from .ingest import ingest_topics
+from .job_control import checkpoint
 from .vault import BACKUP_SAVED, backup
 
 UTC = timezone.utc
@@ -74,6 +75,7 @@ def _future(slot):
 
 def _schedule(service, channel, youtube_id, slot, title):
     for attempt in range(21):
+        checkpoint()
         video = service.videos().list(part="snippet,status", id=youtube_id).execute()["items"][0]
         status = video["status"]
         if video["snippet"]["channelId"] != channel or status["privacyStatus"] != "private":
@@ -94,7 +96,10 @@ def _schedule(service, channel, youtube_id, slot, title):
                 break
         if attempt == 20:
             raise RuntimeError("Still processing privately. Resume later to verify captions and schedule.")
-        time.sleep(15)
+        for _ in range(15):
+            checkpoint()
+            time.sleep(1)
+    checkpoint()
     _future(slot)
     updated = service.videos().update(part="status", body={
         "id": youtube_id, "status": {
@@ -127,6 +132,7 @@ def _produce(database, config, output, vid, report):
         _mark(database, vid, "held", "Needs evidence or originality review")
         return None
     if state == "PACKAGED":
+        checkpoint()
         db.transition_video(database, vid, "SCRIPT_APPROVED")
         state = "SCRIPT_APPROVED"
     if state == "SCRIPT_APPROVED":
@@ -144,6 +150,7 @@ def _produce(database, config, output, vid, report):
         _mark(database, vid, "held", "Review caption alignment or chapter timing")
         return None
     if state == "RENDERED":
+        checkpoint()
         choice = min((1, 2, 3), key=lambda i: sum(f"Thumbnail {i} " in flag for flag in script.packaging_checks))
         db.approve_rendered_video(database, vid, notes="Weekly automatic evidence and media checks",
                                   synthetic_disclosure=True, made_for_kids=False, thumbnail_index=choice)
@@ -181,6 +188,7 @@ def _run(database, config, output, progress):
         progress(4, analytics)
         candidates = _candidates(database)
     for index, row in enumerate(pending):
+        checkpoint()
         slot, vid = row["slot"], row["video_id"]
         _future(slot)
         if row["phase"] == "uploading":
@@ -190,6 +198,7 @@ def _run(database, config, output, progress):
             progress(round(4 + (index * 95 + percent * .95) / len(pending)), f"#{vid} · {message}")
 
         while row["phase"] != "processing":
+            checkpoint()
             if vid is None:
                 if not candidates and not discovered and len(held) < 3:
                     discovered = True
@@ -213,6 +222,7 @@ def _run(database, config, output, progress):
                 continue
             report(84, "Uploading privately with thumbnail and English captions")
             upload_yt.build_upload_plan(database, vid, output_dir=output, privacy="private")
+            checkpoint()
             _future(slot)
             with db._connect(database) as con:
                 if not con.execute("""UPDATE weekly_production SET phase='uploading'
