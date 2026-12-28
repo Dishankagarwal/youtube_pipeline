@@ -145,6 +145,7 @@ def _run(command: list[str], *, cwd: Path | None = None) -> subprocess.Completed
         return subprocess.run(
             command,
             cwd=cwd,
+            timeout=1800 if command[0] == "ffmpeg" else 90,
             check=True,
             capture_output=True,
             text=True,
@@ -299,6 +300,31 @@ def render_scene_segment(
     if not output_path.is_file() or output_path.stat().st_size == 0:
         raise RuntimeError(f"FFmpeg did not create scene {audio.scene_id} video.")
     return output_path
+
+
+def _resume_segment(**kwargs):
+    """Reuse only fully verified segments with identical inputs and render code."""
+    if not team.supervised():
+        return render_scene_segment(**kwargs)
+    path = kwargs["output_path"]
+    marker = path.with_suffix(".sha256")
+    visual = kwargs["visual"]
+    digest = hashlib.sha256(str((kwargs["duration"], kwargs.get("zoom_out"), visual.is_video)).encode())
+    for source in (Path(__file__), kwargs["audio"].audio_path, visual.media_path, visual.cutaway):
+        if source:
+            with Path(source).open("rb") as stream:
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
+    if path.is_file() and marker.is_file() and marker.read_text() == digest.hexdigest():
+        try:
+            _verify_final_video(path)
+            return path
+        except RuntimeError:
+            pass
+    marker.unlink(missing_ok=True)
+    result = render_scene_segment(**kwargs)
+    _verify_final_video(result)
+    marker.write_text(digest.hexdigest())
+    return result
 
 
 def _concat_segments(segments: list[Path], run_dir: Path, output_path: Path) -> Path:
@@ -751,6 +777,7 @@ def render_with_remotion(
         subprocess.run(
             command,
             cwd=project_dir,
+            timeout=3600,
             check=True,
             capture_output=True,
             text=True,
@@ -1031,7 +1058,7 @@ def build_approved_video(
         for index, audio in enumerate(audio_tracks, start=1):
             segment_path = segments_directory / f"scene_{audio.scene_id}.mp4"
             segments.append(
-                render_scene_segment(
+                _resume_segment(
                     audio=audio,
                     visual=visuals[audio.scene_id],
                     duration=durations[audio.scene_id],

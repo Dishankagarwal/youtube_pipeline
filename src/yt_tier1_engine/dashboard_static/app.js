@@ -996,9 +996,11 @@ function renderScript(content, script) {
   }
   const packageSection = section("Script package");
   if (script.estimated_seconds) {
-    const seconds = script.estimated_seconds;
+    const seconds = Math.round(script.measured_seconds || script.estimated_seconds);
     const duration = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
-    packageSection.append(node("p", "", `Estimated narration ${duration} · Target 10–12 min`));
+    const basis = script.measured_seconds ? "Measured narration" : "Estimated narration";
+    const outside = script.measured_seconds && (seconds < 600 || seconds > 720);
+    packageSection.append(node("p", outside ? "notice" : "", `${basis} ${duration} · Target 10–12 min`));
   }
   packageSection.append(node("p", "", `Selected title: ${script.selected_title || "—"} · ${script.narration_word_count || 0} narration words · ${script.format_style || "format not set"}`));
   if (script.hook_30s_text) {

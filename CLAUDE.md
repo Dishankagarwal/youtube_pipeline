@@ -1,5 +1,16 @@
 # Project context and development log
 
+## StoryFoundry 2.0 phases 10–12
+
+Supervised runs in weekly.py use automation.py for grouped independent
+review, bounded repairs and measured Kokoro duration. script_gen.py caches
+each review group separately. Preserve local validation of citations and
+the existing originality gate. Keep retry handling outside YouTube writes.
+Use test-production for local rehearsal on unscheduled stories. It advances
+local states through QA, exports Shorts and validates a private upload plan.
+The production worker must stay active for retries and quota waits.
+Historical notes below describe the earlier manual path.
+
 ## StoryFoundry 2.0 phases 3–9
 
 studio.py creates local artwork and visual checks. weekly.py runs these before

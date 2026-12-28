@@ -53,6 +53,41 @@ notes are editorial guidance. No Shorts are exported or published by this step.
 Older scripts get a read-only preview. The team history starts with the first
 weekly run after this upgrade.
 
+### Automatic recovery and a local rehearsal
+
+The weekly manager and the local rehearsal use `documentary.automation` in
+`config/niche_config.yaml`. The rehearsal uses your existing API budget,
+updates the selected local video's state and can approve both gates. It
+does not reserve a release slot, publish, back up remotely or run cleanup.
+Choose a discovered, researched or unfinished local story outside the weekly queue.
+
+```powershell
+.\.venv\Scripts\python.exe -m yt_tier1_engine test-production --video-id 21
+```
+
+- Discovery scores 12 candidates per batch. Missing or duplicated IDs get
+  up to two more attempts. During direct-source research the manager may
+  follow up to three relevant HTTPS articles on the same publisher's site.
+  They do not count as independent sources.
+- Review covers packaging and up to six items per batch. Failed claims can
+  trigger up to three repair rounds. Revised copy must pass the evidence
+  checks again. Incomplete or unsupported stories cannot auto-publish.
+- Weekly planning uses `kokoro_words_per_minute` as an initial estimate.
+  The manager measures actual local narration after evidence checks, then
+  tries an insert-only expansion for a short script if the evidence allows.
+  It checks the added material and measures again. The 10–12 minute range
+  stays advisory. Watch for a duration warning on the team panel.
+- While the worker remains open, transient production failures retry after
+  30 and 120 seconds. A positive local daily cap can wait for local midnight
+  if the slot is still viable. Provider quota resets are unpredictable.
+  A stopped worker needs an explicit resume. Check YouTube Studio after an
+  uncertain upload. The manager never automatically repeats that insert.
+- Kokoro measurement has a five-minute inactivity limit. Individual media
+  commands have deadlines. Valid FFmpeg segments are reused when inputs
+  match. The visual checks compare chart values against the dossier, replace
+  exact stock duplicates and score thumbnail contrast and title overlap.
+  These checks cannot determine whether every visual is editorially appropriate.
+
 ### StoryFoundry studio and Shorts
 
 Preview a finished local video without uploading or using AI credits.

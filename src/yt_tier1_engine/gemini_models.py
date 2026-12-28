@@ -96,6 +96,9 @@ def generate_content_with_fallback(
     single_attempt: bool = False,
 ) -> tuple[Any, str]:
     logger = logging.getLogger(__name__)
+    from . import team
+    if not single_attempt and not getattr(config, "tools", None):
+        model_chain = team.available_first(model_chain)
     for model_index, model in enumerate(model_chain):
         for retry_index in range(MAX_RATE_LIMIT_RETRIES + 1):
             checkpoint(model=model, task=task, model_number=model_index + 1,
@@ -108,8 +111,10 @@ def generate_content_with_fallback(
                 ) as result:
                     response = _bounded_request(client, model, contents, config)
                     result["response"] = response
+                team.record_availability(model, True)
                 return response, model
             except (TimeoutError, TimeoutException) as error:
+                team.record_availability(model, False)
                 if single_attempt or model_index + 1 == len(model_chain):
                     raise RuntimeError(
                         f"Gemini timed out during {task} on {model}. Resume to retry saved work."
@@ -118,6 +123,7 @@ def generate_content_with_fallback(
                 break
             except genai.errors.APIError as error:
                 if error.code in (408, 504) or error.status == "DEADLINE_EXCEEDED":
+                    team.record_availability(model, False)
                     if not single_attempt and model_index + 1 < len(model_chain):
                         break
                     raise RuntimeError(f"Gemini timed out during {task}. Resume to retry.") from error
@@ -130,6 +136,10 @@ def generate_content_with_fallback(
                 retry_limit = (
                     MAX_RATE_LIMIT_RETRIES if quota_error else MAX_UNAVAILABLE_RETRIES
                 )
+                if team.supervised() and len(model_chain) > 1:
+                    retry_limit = 0
+                    if not getattr(config, "tools", None):
+                        team.record_availability(model, False)
                 # Don't spend four identical requests per model on a shared
                 # Search quota. A single configured model still gets a retry.
                 if quota_error and config.tools and task == "grounded research":

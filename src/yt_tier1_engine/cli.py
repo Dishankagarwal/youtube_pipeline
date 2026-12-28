@@ -122,6 +122,10 @@ def _build_parser() -> argparse.ArgumentParser:
     analytics.add_argument("--refresh", action="store_true", help="Also refresh dashboard counts and traffic sources")
     analytics.add_argument("--output", type=Path, default=Path("data/weekly_feedback.md"))
     analytics.add_argument("--dry-run", action="store_true", help="Use offline sample metrics")
+    test = commands.add_parser("test-production", help="Run automatic gates and local exports without uploading")
+    test.add_argument("--video-id", required=True, type=int)
+    test.add_argument("--config", type=Path, default=Path("config/niche_config.yaml"))
+    test.add_argument("--output-dir", type=Path, default=Path("data/runs"))
     preview = commands.add_parser("studio-preview", help="Create local branding, artwork and vertical edits")
     preview.add_argument("--video-id", required=True, type=int)
     preview.add_argument("--count", type=int, choices=(2,3), default=2)
@@ -143,6 +147,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Authorized YouTube channel: {connect_youtube()}")
             return 0
         initialize_database(args.database)
+        if args.command == "test-production":
+            from . import weekly
+            plan = weekly.local_test(args.database, args.config, args.output_dir, args.video_id,
+                                     lambda p, m: print(f"{round(p)}% {m}", flush=True))
+            if plan is None:
+                print("Held for review. Check Production team in the dashboard.")
+                return 1
+            return 0
         if args.command == "studio-preview":
             from . import director, shorts, studio, visuals
             source = args.output_dir / str(args.video_id)

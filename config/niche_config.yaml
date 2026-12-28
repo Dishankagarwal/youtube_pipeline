@@ -4,7 +4,9 @@ niche:
   target_countries: ["US", "GB", "CA", "AU"]
 
 documentary:
+  automation: true
   words_per_minute: 165
+  kokoro_words_per_minute: 186
   expand_short_drafts: true
 
 ingestion:

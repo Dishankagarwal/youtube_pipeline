@@ -10,16 +10,16 @@ from .usage import usage_summary
 
 # Version the behaviour independently of the underlying API model.
 ROLES = {
-    "manager": ("General manager", "Operations", "Rules", "1.0"),
+    "manager": ("General manager", "Operations", "Rules", "1.1"),
     "performance": ("Performance analyst", "Research", "YouTube", "1.0"),
     "trends": ("Trend analyst", "Research", "Feeds", "1.0"),
     "audience": ("Audience analyst", "Research", "Gemini", "1.0"),
     "research": ("Researcher", "Research", "Gemini", "1.0"),
     "writer": ("Scriptwriter", "Creative", "Gemini", "1.0"),
-    "evidence": ("Fact checker", "Research", "Gemini + local", "1.0"),
+    "evidence": ("Fact checker", "Research", "Gemini + local", "1.1"),
     "director": ("Creative director", "Creative", "Gemini + local", "1.0"),
     "visual": ("Visual designer", "Creative", "Local + assets", "1.0"),
-    "sound": ("Sound director", "Creative", "Narration", "1.0"),
+    "sound": ("Sound director", "Creative", "Narration", "1.1"),
     "thumbnail": ("Thumbnail designer", "Creative", "Local", "1.0"),
     "shorts": ("Shorts planner", "Creative", "Local", "1.0"),
     "production": ("Production editor", "Operations", "Local", "1.0"),
@@ -29,6 +29,29 @@ ROLES = {
     "storage": ("Storage manager", "Operations", "Local + GitHub", "1.0"),
 }
 _current = ContextVar("production_manager", default=None)
+_cooldowns = ContextVar("provider_cooldowns", default=None)
+
+
+def available_first(models):
+    """Temporarily move failed endpoints to the end of this run's chain."""
+    delays = _cooldowns.get()
+    if not delays:
+        return models
+    now = time.monotonic()
+    return tuple(sorted(models, key=lambda model: delays.get(model, 0) > now))
+
+
+def record_availability(model, available):
+    delays = _cooldowns.get()
+    if delays is not None:
+        if available:
+            delays.pop(model, None)
+        else:
+            delays[model] = time.monotonic()+600
+
+
+def supervised():
+    return _current.get() is not None
 
 
 @contextmanager
@@ -40,10 +63,12 @@ def supervise(database):
                        decision='Previous session ended before reporting completion'
                        WHERE status='running'""", (db._utc_now(),))
     token = _current.set((database, uuid.uuid4().hex))
+    cooldowns = _cooldowns.set({})
     try:
         with assignment("manager", None, "Coordinate weekly production") as outcome:
             yield outcome
     finally:
+        _cooldowns.reset(cooldowns)
         _current.reset(token)
 
 

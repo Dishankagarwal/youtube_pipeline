@@ -59,11 +59,71 @@ def brand(folder):
         encoding="utf8")
 
 
+def subject(text):
+    for label, pattern in (
+        ("charging", r"evs?|electric (?:cars?|vehicles?)|chargers?|charging"),
+        ("storage", r"icloud|iphone|cloud storage|phone storage"),
+        ("printing", r"ink|printer|cartridge"),
+        ("shopping", r"temu|amazon|delivery|shipping|retail|commerce|packages?"),
+        ("camera", r"cameras?"), ("ai", r"ai|llms?|language models?"),
+    ):
+        if re.search(r"\b(" + pattern + r")\b", text, re.I):
+            return label
+    return None
+
+
+def _product(draw, kind, index, accent):
+    """Illustrative silhouettes. No simulated usage levels or made-up figures."""
+    d = draw
+    d.ellipse((686,85,1226,625), "#173648", outline="#355367", width=4)
+    if kind == "storage":
+        if index != 1:
+            d.rounded_rectangle((704,135,948,587),40,INK,accent,8)
+            d.rounded_rectangle((775,162,877,176),7,PAPER)
+            for i in range(9):
+                x,y = 738+(i%3)*63,220+(i//3)*68
+                d.rounded_rectangle((x,y,x+46,y+46),10,(PAPER,accent,GOLD)[i//3])
+        if index != 2:
+            for x,y,r in ((994,382,87),(1083,329,102),(1167,392,77)):
+                d.ellipse((x-r,y-r,x+r,y+r),accent)
+            d.rectangle((990,376,1170,469),accent)
+            d.line((1080,417,1080,324),INK,15)
+            d.line((1036,365,1080,322,1124,365),INK,15)
+        if index:
+            d.rounded_rectangle((789,403,1135,582),18,PAPER)
+            d.text((963,480),"$" if index==1 else "?",font=_font(138,True),fill=INK,anchor="mm")
+    elif index == 1:
+        d.rounded_rectangle((697,236,1180,485),36,INK,accent,13)
+        d.rounded_rectangle((1180,307,1216,414),9,accent)
+        d.polygon([(970,264),(859,392),(928,392),(894,466),(1023,338),(949,338)],accent)
+    elif index == 2:
+        d.ellipse((739,123,1173,557),INK,accent,18)
+        for a in range(0,360,30):
+            d.arc((764,148,1148,532),a-1,a+1,PAPER,21)
+        d.line((956,201,956,340,1059,402),PAPER,19)
+        d.ellipse((937,321,975,359),accent)
+    else:
+        d.rounded_rectangle((1064,154,1194,496),19,accent)
+        d.rounded_rectangle((1082,176,1176,275),10,INK)
+        d.polygon([(1138,184),(1101,230),(1125,230),(1115,264),(1159,214),(1135,214)],accent)
+        d.line((1190,249,1221,288,1221,512,1186,544,1045,544,1020,504,1020,440),PAPER,12)
+        d.polygon([(673,406),(746,374),(815,283),(958,283),(1035,381),(1052,407),
+                   (1052,481),(668,481)],PAPER)
+        d.polygon([(781,371),(832,304),(876,304),(876,371)],INK)
+        d.polygon([(892,304),(946,304),(1002,371),(892,371)],INK)
+        for x in (750,971):
+            d.ellipse((x-51,425,x+51,527),INK,accent,9)
+            d.ellipse((x-16,460,x+16,492),PAPER)
+
+
 def poster(text, index, title):
     image = _illustration(index, title)
     accent = (LIME, GOLD, "#85eaff")[index%3]
     draw = ImageDraw.Draw(image)
-    if re.search(r"\b(temu|amazon|delivery|shipping|retail|commerce|packages?)\b", title, re.I):
+    if subject(title) in ("charging", "storage"):
+        image = canvas((1280,720), ("#163c4b","#522e2b","#133c52")[index%3])
+        _product(ImageDraw.Draw(image),subject(title),index%3,accent)
+    elif subject(title) == "shopping":
         image = canvas((1280,720),("#264046","#4b2522","#1d3656")[index%3])
         draw = ImageDraw.Draw(image)
         def parcel(x,y,s):
@@ -119,6 +179,54 @@ def poster(text, index, title):
     return image, size
 
 
+def scene_art(scene, title, index, total):
+    """Use the takeaway on the main plate and a different cue on the cutaway."""
+    image = canvas((1920,1080),("#23475c","#41293b","#113e34")[index%3])
+    d = ImageDraw.Draw(image)
+    accent = (LIME,GOLD,"#8de8ff")[index%3]
+    heading = scene.on_screen_text or title
+    detail = scene.key_takeaway or heading
+    host = urlsplit(scene.source_urls[0]).hostname if scene.source_urls else None
+    mark(d,170,142,1.6)
+    d.text((267,154),f"STORYFOUNDRY     /     {index+1:02}  OF  {total:02}",font=_font(32,True),fill=PAPER)
+    steps = [s.strip() for s in detail.split("/")]
+    if 2 <= len(steps) <= 4 and all(steps) and steps[0].casefold()=="settings":
+        # Use the reviewed navigation path itself instead of inventing a device UI.
+        copy(d, heading, (170,259,1520,117),83,accent)
+        width = 1490//len(steps)
+        for n, step in enumerate(steps):
+            x = 170 + n*(width+32)
+            d.rounded_rectangle((x,431,x+width,710),30,
+                                accent if n==len(steps)-1 else PAPER)
+            d.text((x+35,467),f"{n+1:02}",font=_font(34,True),fill="#325767")
+            copy(d,step,(x+35,543,width-70,137),56,INK)
+    elif index%3 == 2:
+        d.rounded_rectangle((169,302,1750,784),38,PAPER)
+        copy(d,detail,(232,376,1445,340),106,INK)
+    else:
+        left, right = (170,1130) if index%3==0 else (870,160)
+        variant = (index + index//3) % 3
+        if subject(title)=="charging":
+            if re.search(r"\b(hours?|time|night|overnight)\b",detail,re.I):
+                variant = 2
+            elif re.search(r"\b(battery|power|capacity)\b",detail,re.I):
+                variant = 1
+        elif subject(title)=="storage":
+            if re.search(r"bill|cost|price|subscription",detail,re.I):
+                variant = 1
+            elif re.search(r"photos?|cloud",detail,re.I):
+                variant = 0
+        art = poster("SF",variant,title)[0].crop((640,0,1280,720))
+        mask = Image.new("L",art.size)
+        ImageDraw.Draw(mask).rounded_rectangle((4,64,636,660),radius=90,fill=255)
+        image.paste(art,(right,209),mask)
+        copy(d,detail,(left,314,874,493),89,PAPER)
+    d.line((172,868,1744,868),"#395464",8)
+    d.line((172,868,172+round(1572*(index+1)/total),868),accent,8)
+    d.text((174,898),host or "StoryFoundry",font=_font(32,True),fill=accent)
+    return image
+
+
 def cutaway(scene, title, index, total):
     image = canvas((1920,1080), ("#19444a","#512947","#193462")[index%3])
     d = ImageDraw.Draw(image)
@@ -144,13 +252,49 @@ def cutaway(scene, title, index, total):
         d.rectangle((125,220,152,846),accent)
         copy(d,headline.upper(),(218,285,1420,88),52,"#315e60")
         d.line((218,392,1590,392),"#99a7a3",4)
-        copy(d,detail,(218,441,1440,351),86,INK)
+        line = next((s for s in re.split(r"(?<=[.!?])\s+(?=[A-Z])", scene.narration)
+                     if 45 <= len(s) <= 145 and s.casefold()!=detail.casefold()),detail)
+        copy(d,line,(218,441,1440,351),86,INK)
         d.text((131,903),source or "StoryFoundry analysis",font=_font(37,True),fill=accent)
     else:
         art = poster("SF",index//3%3,title)[0].crop((640,0,1280,720)).resize((800,900))
         image.paste(art,(1080,110), Image.radial_gradient("L").resize(art.size).point(lambda v: min(255, 500-2*v)))
         copy(d, headline,(125,298,875,510),104,accent)
     return image
+
+
+def best_poster(text, index, title):
+    """Test alternate compositions at phone scale without changing approved copy."""
+    def score(candidate):
+        image, size = candidate
+        contrast = ImageStat.Stat(image.convert("L").resize((160,90))).stddev[0]
+        return min(size,100) + min(contrast,80)
+    base = poster(text,index,title)
+    if score(base) >= 115:
+        return base[0]
+    return max([base, *(poster(text,(index+n)%3,title) for n in (1,2))], key=score)[0]
+
+
+def repeated_media(path, seen):
+    import hashlib
+    with Path(path).open("rb") as source:
+        key = hashlib.file_digest(source, "sha256").digest()
+    if key in seen:
+        return True
+    seen.add(key)
+    return False
+
+
+def verify_chart(scene, dossier):
+    """Validate plotted data against the saved research before rasterizing."""
+    charts = {f"chart_{i}": value for i, value in enumerate(dossier.get("chart_datasets", []),1)}
+    expected = charts.get(scene.chart_dataset_ref)
+    chart = scene.chart_spec
+    def values(data):
+        return [(p["label"],p["value"],p["source_url"]) for p in data["points"]]
+    if (not expected or not chart or expected["unit"] != chart["unit"]
+            or values(expected) != values(chart)):
+        raise ValueError("Chart labels, units, sources or values differ from the research dossier.")
 
 
 def quality(folder, script, master=None):
@@ -181,11 +325,19 @@ def quality(folder, script, master=None):
     if fallback * 2 > len(script.scenes):
         issues.append("Most scenes use fallback artwork")
     scores = []
+    if getattr(script, "creative_plan", None) and not subject(
+            script.selected_title + " " + script.topic_title):
+        warnings.append("Generic illustration. Check subject relevance before release.")
     for i, concept in enumerate(script.thumbnail_concepts,1):
         with Image.open(folder/f"thumbnail_{i}.png") as image:
             contrast = ImageStat.Stat(image.convert("L").resize((160,90))).stddev[0]
         count = len(concept.text_overlay.split())
-        flags = sum(f"Thumbnail {i} " in item for item in script.packaging_checks)
+        flags = sum(f"Thumbnail {i} " in item and "uses a number" not in item
+                    for item in script.packaging_checks)
+        if getattr(script, "selected_title", ""):
+            from .packaging_judge import _terms
+            if _terms(script.selected_title) & _terms(concept.text_overlay):
+                contrast += 8
         scores.append(round(min(contrast,80) - max(0,count-4)*8 - flags*15,1))
     if max(scores)<12:
         issues.append("No readable thumbnail candidate")

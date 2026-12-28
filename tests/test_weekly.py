@@ -102,6 +102,19 @@ def test_shorts_schedule_once_and_verify_parent(batch, tmp_path, monkeypatch, lo
     assert weekly.overview(database)[0]["shorts"][0]["youtube_id"]=="one"
 
 
+def test_local_export_never_schedules(batch,tmp_path,monkeypatch):
+    from yt_tier1_engine import shorts
+    database,service,_=batch
+    vid=weekly._candidates(database)[0]
+    monkeypatch.setenv("TTS_PROVIDER","kokoro")
+    monkeypatch.setattr(shorts,"preview",MagicMock(return_value=[]))
+    assert weekly.local_test(database,None,tmp_path,vid,MagicMock())
+    assert db.get_upload_record(database,vid)["status"]=="QA_APPROVED"
+    assert all(row["video_id"] is None for row in weekly.overview(database))
+    weekly.upload_yt.upload_video.assert_not_called()
+    assert not service.mock_calls
+
+
 def test_shorts_failure_keeps_backup(batch,tmp_path,monkeypatch):
     from yt_tier1_engine import shorts
     database,_,_ = batch

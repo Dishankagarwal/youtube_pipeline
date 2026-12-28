@@ -836,6 +836,11 @@ def render_scene_visuals(
     selected_title = str(_value(script, "selected_title"))
 
     scenes = list(_value(script, "scenes"))
+    planned = bool(getattr(script, "creative_plan", None))
+    if planned:
+        from . import studio
+        topic = selected_title + " " + getattr(script, "topic_title", "")
+        seen = set()
     report = progress_callback or (lambda _progress, _message: None)
     for index, scene in enumerate(scenes, start=1):
         scene_id = int(_value(scene, "scene_id"))
@@ -846,10 +851,9 @@ def render_scene_visuals(
         )
         if scene_id in generated or scene_id < 1:
             raise ValueError("Script scene IDs must be unique positive integers.")
-        if getattr(script, "creative_plan", None):
-            from .studio import cutaway as artwork
+        if planned:
             cutaway = visual_directory / f"cutaway_{scene_id}.png"
-            artwork(scene, selected_title, index-1, len(scenes)).save(cutaway)
+            studio.cutaway(scene, topic, index-1, len(scenes)).save(cutaway)
         else:
             cutaway = generate_cutaway(scene, selected_title, visual_directory)
         if visual_type == "stock_video":
@@ -862,7 +866,14 @@ def render_scene_visuals(
                 pexels_api_key=pexels_api_key,
                 pixabay_api_key=pixabay_api_key,
             )
-            if path is None:
+            if planned and path and studio.repeated_media(path, seen):
+                report(round(100*index/len(scenes)), "Replacing repeated stock with original artwork")
+                path = None
+            if path is None and planned and studio.subject(topic):
+                path = visual_directory / f"illustrated_{scene_id}.png"
+                studio.scene_art(scene, topic, index-1, len(scenes)).save(path)
+                generated[scene_id] = SceneVisual(scene_id, path, False, cutaway)
+            elif path is None:
                 path = visual_directory / f"scene_{scene_id}_fallback.png"
                 _render_evidence_card(scene, selected_title, dossier, path)
                 generated[scene_id] = SceneVisual(scene_id, path, False, cutaway)
@@ -877,12 +888,17 @@ def render_scene_visuals(
 
         path = visual_directory / f"scene_{scene_id}.png"
         if visual_type == "custom_chart":
+            if planned:
+                studio.verify_chart(scene, dossier)
             if not render_charts:
                 generated[scene_id] = SceneVisual(scene_id, None, False, cutaway)
                 continue
             _render_chart(scene, selected_title, dossier, path)
         elif visual_type in {"callout_card", "primary_doc"}:
-            _render_evidence_card(scene, selected_title, dossier, path)
+            if planned:
+                studio.scene_art(scene, topic, index-1, len(scenes)).save(path)
+            else:
+                _render_evidence_card(scene, selected_title, dossier, path)
         else:
             raise ValueError(f"Unsupported scene visual type: {visual_type}.")
         generated[scene_id] = SceneVisual(scene_id, path, False, cutaway)
@@ -1004,9 +1020,12 @@ def generate_thumbnails(*, script: Any, output_dir: str | Path) -> list[Path]:
     paths = []
     for index, concept in enumerate(concepts):
         path = destination / f"thumbnail_{index+1}.png"
-        from .studio import poster
-        image, _ = poster(str(_value(concept, "text_overlay")), index,
-                          _optional_value(script, "selected_title", "") or "")
+        from .studio import best_poster, subject
+        title = _optional_value(script, "selected_title", "") or ""
+        topic = title + " " + (getattr(script, "topic_title", "") or "")
+        if not subject(topic):
+            topic += " " + (_optional_value(concept, "visual_concept", "") or "")
+        image = best_poster(str(_value(concept, "text_overlay")), index, topic)
         image.save(path)
         paths.append(path)
     return paths

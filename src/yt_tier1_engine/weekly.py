@@ -168,6 +168,76 @@ def _produce(database, config, output, vid, report):
     return script
 
 
+def recover(action, report, vid=None, *, slot=None):
+    """Retry resumable stages only. Never wrap a YouTube or vault write."""
+    import subprocess
+    from .automation import IncompleteReview
+    for attempt in range(3):
+        checkpoint()
+        try:
+            return action()
+        except (ValueError, RuntimeError, TimeoutError, subprocess.TimeoutExpired,
+                script_gen.HTTPError, script_gen.genai.errors.APIError) as error:
+            cause = error.__cause__ or error
+            temporary = (isinstance(cause, (TimeoutError, subprocess.TimeoutExpired, script_gen.HTTPError))
+                         or getattr(cause, "code", None) in (408, 429, 500, 502, 503, 504)
+                         or "timed out" in str(error).lower())
+            daily = str(error).startswith("Daily Gemini limit reached") and "(0/0)" not in str(error)
+            if isinstance(error, IncompleteReview) or attempt == 2 or not (
+                    temporary or isinstance(error, ValueError) or (daily and slot)):
+                raise
+            delay = (30, 120)[attempt] if temporary else 1
+            if daily:
+                now = datetime.now()
+                reset = (now+timedelta(days=1)).replace(hour=0, minute=0, second=2)
+                delay = int((reset-now).total_seconds())
+            if slot and datetime.now(UTC)+timedelta(seconds=delay, minutes=10) >= datetime.fromisoformat(slot):
+                raise
+            message = f"Retry {attempt+2}/3 in {delay}s from saved work ({type(error).__name__})"
+            team.decision(vid, "Recovery", message, "warning")
+            report(message)
+            for _ in range(delay):
+                checkpoint()
+                time.sleep(1)
+
+
+def produce_one(database, config, output, vid, report, *, slot=None):
+    try:
+        return recover(lambda: _produce(database, config, output, vid, report),
+                       lambda message: report(1, message), vid, slot=slot)
+    except ValueError:
+        team.decision(vid, "Production hold", "Validation failed after three attempts", "held")
+        _mark(database, vid, "held", "Validation failed after three attempts")
+        return None
+
+
+def local_test(database, config, output, vid, report):
+    """Exercise the production gates without reserving a slot or accessing YouTube."""
+    from . import shorts
+    if os.getenv("TTS_PROVIDER","").strip().lower() != "kokoro":
+        raise RuntimeError("Local production testing requires Kokoro narration.")
+    with db._connect(database) as con:
+        if con.execute("SELECT 1 FROM weekly_production WHERE video_id=?", (vid,)).fetchone():
+            raise ValueError("Use a story outside the weekly schedule.")
+    record = db.get_upload_record(database, vid)
+    if not record or record["status"] == "UPLOADED":
+        raise ValueError("Choose a local, unpublished story.")
+    with team.supervise(database) as outcome:
+        script = produce_one(database, config, output, vid, report)
+        if not script:
+            outcome.update(status="held", decision="Check production team findings")
+            return None
+        folder = Path(output)/str(vid)
+        report(88, "Checking a private upload without YouTube access")
+        plan = upload_yt.build_upload_plan(database, vid, output_dir=output, privacy="private")
+        report(92, "Exporting up to three captioned Shorts")
+        edits = recover(lambda: team.delegate("shorts", vid, "Export local Shorts", shorts.preview,
+                                              folder, folder/"shorts", script, 3),
+                        lambda message: report(92, message), vid)
+        report(100, f"{plan.video_path} and {len(edits)} Shorts. No upload or schedule.")
+        return plan
+
+
 def run_weekly(database, config, output, progress=None, *, week=None, shorts_count=0):
     if type(shorts_count) is not int or shorts_count not in (0,2,3):
         raise ValueError("Select 0, 2 or 3 Shorts per documentary.")
@@ -224,13 +294,14 @@ def _run(database, config, output, progress, shorts_count=0):
             if vid is None:
                 if not candidates and not discovered and len(held) < 3:
                     discovered = True
-                    team.delegate("trends", None, "Discover new topics", ingest_topics,
+                    recover(lambda: team.delegate("trends", None, "Discover new topics", ingest_topics,
                                   database_path=database, config_path=config, limit=10,
                                   gemini_api_key=os.getenv("GEMINI_API_KEY"),
                                   youtube_api_key=os.getenv("YOUTUBE_API_KEY"),
                                   sec_user_agent=os.getenv("SEC_USER_AGENT"),
                                   progress_callback=lambda p, m: progress(
-                                      round(4 + index * 95 / len(pending)), m))
+                                      round(4 + index * 95 / len(pending)), m)),
+                            lambda message: report(1, message), slot=slot)
                     candidates = _candidates(database)
                 if not candidates or len(held) >= 3:
                     raise RuntimeError(f"No more eligible topics this run. Review held videos {held} or discover more.")
@@ -239,7 +310,7 @@ def _run(database, config, output, progress, shorts_count=0):
                     con.execute("INSERT INTO weekly_production(video_id,slot,phase) VALUES(?,?,'preparing')",
                                 (vid, slot))
             team.decision(vid, "Assign production", f"Prepare release for {slot}.")
-            script = _produce(database, config, output, vid, report)
+            script = produce_one(database, config, output, vid, report, slot=slot)
             if script is None:
                 held.append(vid)
                 vid = None

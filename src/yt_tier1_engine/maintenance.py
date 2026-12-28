@@ -48,6 +48,10 @@ def _disposable(folder):
             path = folder / "segments" / name
             if _regular(path):
                 yield path
+                marker = path.with_suffix(".sha256")
+                if _regular(marker) and marker.stat().st_size == 64 and re.fullmatch(
+                        rb"[a-f0-9]{64}", marker.read_bytes()):
+                    yield marker
     staged = folder / "remotion_assets"
     if not staged.is_dir() or staged.resolve() != staged:
         return
