@@ -700,7 +700,7 @@ def build_remotion_manifest(
             visual_beats.append({**scene, "startFrame": scene["audioStartFrame"],
                                  "durationInFrames": length, "beatIndex": 0})
             continue
-        count = _beat_count(length / fps)
+        count = 1 if scene["chartSpec"] else _beat_count(length / fps)
         artwork = visuals[scene["sceneId"]].cutaway
         art_path = stage_asset(artwork, f"cutaway_{scene['sceneId']}.png") if artwork and count > 1 else None
         for beat_index in range(count):
@@ -949,6 +949,7 @@ def build_approved_video(
     video_id: int,
     output_dir: str | Path = "data/runs",
     use_whisper: bool = False,
+    visual_models: tuple[str, ...] = (),
     progress_callback: Callable[[int, str], None] | None = None,
 ) -> RenderResult:
     """Build outputs for one SCRIPT_APPROVED video, then advance it to RENDERED."""
@@ -1028,9 +1029,12 @@ def build_approved_video(
         report(58 + round(index / len(audio_tracks)), f"Measuring audio {index}/{len(audio_tracks)}")
 
     if script.creative_plan and os.getenv("STORYFOUNDRY_MOTION", "1") != "0":
-        from . import montage
+        from . import director, montage
+        directed = team.delegate("director", video_id, "Complete missing shot lists",
+                                 director.complete_storyboard, script, database_path,
+                                 video_id, visual_models, report)
         team.delegate("visual", video_id, "Match narration with footage, illustrations and 3D shots",
-                      montage.assemble, script, visuals, durations, run_directory / "visuals",
+                      montage.assemble, directed, visuals, durations, run_directory / "visuals",
                       database_path, video_id, report)
 
     final_video = run_directory / "final.mp4"

@@ -132,9 +132,12 @@ def _produce(database, config, output, vid, report):
         state = "SCRIPT_APPROVED"
     if state == "SCRIPT_APPROVED":
         _mark(database, vid, "rendering")
+        models = script_gen.load_config(config)["models"] if config else {}
         team.delegate("production", vid, "Assemble documentary", render.build_approved_video,
                       database_path=database, video_id=vid, output_dir=output,
-                                    progress_callback=lambda p, m: report(35 + p * .45, m))
+                      visual_models=(script_gen.configured_model_chain(models["visual"], task="visual")
+                                     if models.get("visual") else ()),
+                      progress_callback=lambda p, m: report(35 + p * .45, m))
         state = db.get_upload_record(database, vid)["status"]
     if state not in {"RENDERED", "QA_APPROVED"}:
         raise RuntimeError(f"Review video #{vid} in state {state}.")

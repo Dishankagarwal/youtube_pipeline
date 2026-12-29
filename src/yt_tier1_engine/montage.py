@@ -14,12 +14,12 @@ FPS = 30
 SIZE = (1280, 720)
 # Legacy scripts have no cues. Prefer a matching object to an unrelated stock symbol.
 MATCH = (
-    ("compare", r"two (different |separate )?(readings|limits|numbers|capacities)"),
+    ("compare", r"\b(?:two |both )(different |separate )?(readings|limits|numbers|capacities)"),
     ("receipt", r"\b(subscription|bill|costs?|fees?|receipt|price)\b"),
     ("payment", r"\b(buy|purchase|credit card|payment|pay)\b"),
     ("printer", r"\b(printers?|printing|ink|cartridges?)\b"),
-    ("camera", r"\b(camera|lens|photos?|pictures?)\b"),
-    ("servers", r"\b(cloud|icloud|servers?|data centers?|network|internet)\b"),
+    ("camera", r"\b(camera|lens|photos?|pictures)\b"),
+    ("servers", r"\b(servers?|data centers?|infrastructure)\b"),
     ("wafer", r"\b(wafers?|euv|duv|lithography|semiconductors?|foundry|fabs?)\b"),
     ("transfer", r"make room|free up|delet|offload|backups?|sync"),
     ("screen", r"storage (is|bar|full)|storage warning"),
@@ -34,14 +34,14 @@ def timeline(scene, duration, title):
     line = " ".join(words)
     frames = max(1, round(duration * FPS))
     cuts = {}
-    for beat in getattr(scene.direction, "beats", [])[:8]:
+    for beat in getattr(scene.direction, "beats", [])[:16]:
         cue = " ".join(re.findall(r"\w+", beat.cue.lower()))
         if not cue or not beat.subject.strip():
             continue
         pos = (" " + line + " ").find(" " + cue + " ")
         if pos >= 0:
             start = round(frames * len(line[:pos].split()) / max(1, len(words)))
-            cuts[start] = (beat.shot, beat.subject[:90])
+            cuts[start] = (beat.shot, beat.subject[:200])
     if len(cuts) < 2:
         pos = 0
         for sentence in re.split(r"(?<=[.?!])\s+", scene.narration.lower()):
@@ -55,7 +55,7 @@ def timeline(scene, duration, title):
                 model = "phone"
             elif "make room" in sentence:
                 model = "transfer"
-            elif re.search(r"\bpictures?\b", sentence):
+            elif re.search(r"\b(?:pictures|a picture)\b", sentence):
                 model = "camera"
             if model:
                 cuts.setdefault(start, (model, ""))
@@ -67,23 +67,7 @@ def timeline(scene, duration, title):
         if result and result[-1][1:] == (kind, query):
             continue
         result.append((start, kind, query))
-    # Fill long holds only with other relevant shots.
-    context = (scene.narration + " " + title).lower()
-    options = [key for key, pattern in MATCH if re.search(pattern, context)]
-    output = []
-    for i, (start, kind, query) in enumerate(result):
-        end = result[i+1][0] if i+1 < len(result) else frames
-        output.append((start, kind, query))
-        while end-start > 9*FPS:
-            other = [k for k in options if k not in {kind, result[(i+1) % len(result)][1]}]
-            if not other and end-start > 12*FPS:
-                other = [k for k in options if k != kind]
-            if not other:
-                break
-            start += min(6*FPS, (end-start)//2)
-            kind = other[(scene.scene_id+i+len(output)) % len(other)]
-            output.append((start, kind, ""))
-    return output
+    return result
 
 
 def encode(path, cuts, frames, seed, report):
@@ -151,67 +135,30 @@ def physical_subject(scene, title):
     return ""
 
 
-def edit(scene, title, duration, visual, folder, report, resolve=None):
+def edit(scene, title, duration, visual, folder, report, resolve=None, manager=None):
+    from .visual_manager import VisualManager
+
     sid = scene.scene_id
     if scene.visual_type == "custom_chart":
-        return visual
-    cuts = []
-    used = set()
-    base = visual.media_path
-    if base and base.stem.startswith(("stock_", "commons_")):
-        available = [base]
-    else:
-        available = []
-    options = [key for key, pattern in MATCH if re.search(pattern, scene.narration+" "+title, re.I)]
-    for start, kind, query in timeline(scene, duration, title):
-        asset = kind
-        if kind in {"footage", "illustration"}:
-            asset = available.pop() if available and kind=="footage" else None
-            if not asset and resolve and query:
-                asset = resolve(kind, query)
-            if not asset or asset in used:
-                asset = next((model for model in options if model not in used
-                              and re.search(dict(MATCH)[model], query or scene.narration, re.I)), None)
-            if not asset:
-                continue
-        if cuts and start-cuts[-1][0] < FPS:
+        return SceneVisual(sid, visual.media_path, visual.is_video) if visual.cutaway else visual
+    manager = manager or VisualManager(1)
+    # Script cues are primary. Use local action cues to fill gaps after revisions.
+    planned = timeline(scene, duration, title)
+    local = []
+    text = scene.narration.casefold()
+    for kind, pattern in MATCH:
+        match = re.search(pattern, text)
+        if not match:
             continue
-        if asset in used and start-cuts[-1][0] < 4*FPS:
+        if kind == "handset" and re.search(r"storage (is|bar|full)", text):
             continue
-        if cuts and cuts[-1][1] == asset:
-            continue
-        used.add(asset)
-        cuts.append((start if cuts else 0, asset))
-    if available and not cuts:
-        cuts = [(0, available[0])]
-    if cuts == [(0, base)] and not visual.is_video:
-        return visual
-    if not cuts:
-        report("No matching shots · using evidence artwork")
-        return visual
-    # Gemini sometimes supplies only a scene brief. Use the physical setting
-    # for a single short insert, never a generated chart or source document.
-    brief = physical_subject(scene, title)
-    if (resolve and brief and duration >= 9
-            and not any(b.shot == "illustration" for b in getattr(scene.direction, "beats", []))):
-        start, end, original = max(
-            ((f, cuts[i+1][0] if i+1 < len(cuts) else round(duration*FPS), a)
-             for i,(f,a) in enumerate(cuts)), key=lambda span: span[1]-span[0])
-        if end-start >= 5*FPS:
-            insert = resolve("illustration", brief[:90])
-            if insert:
-                boundary = start + (end-start-3*FPS)//2
-                cuts.extend([(boundary, insert), (boundary+3*FPS, original)])
-                cuts.sort(key=lambda pair: pair[0])
-    # Keep reviewed evidence and navigation steps visible once, without a slide loop.
-    if base and (scene.visual_type == "primary_doc" or
-                 (scene.key_takeaway or "").lower().startswith("settings /")):
-        if duration < 7:
-            return visual
-        following = [cut for cut in cuts if cut[0] >= 7*FPS]
-        first = next(cut[1] for cut in reversed(cuts) if cut[0] <= 5*FPS)
-        cuts = [(0, base), (5*FPS, first)] + following
-        cuts = [cut for i,cut in enumerate(cuts) if not i or cut[1] != cuts[i-1][1]]
+        start = round(duration * FPS * match.start() / max(1, len(text)))
+        local.append((start, kind, ""))
+    cuts = manager.plan(scene, duration, visual, planned, sorted(local),
+                        physical_subject(scene, title), resolve or (lambda *_: None), FPS)
+    if not cuts or (len(cuts) == 1 and cuts[0][1] == visual.media_path and not visual.is_video):
+        report("No matching shots · retaining evidence artwork")
+        return SceneVisual(sid, visual.media_path, visual.is_video) if visual.cutaway else visual
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"edit_{sid}.mp4"
     frames = max(1, round(duration * FPS))
@@ -222,12 +169,13 @@ def edit(scene, title, duration, visual, folder, report, resolve=None):
         with file.open("rb") as handle:
             digest.update(hashlib.file_digest(handle, "sha256").digest())
     marker = path.with_suffix(".json")
-    info = json.dumps(dict(key=digest.hexdigest(), shots=plan), indent=2)
+    info = json.dumps(dict(key=digest.hexdigest(), frames=frames, fps=FPS, shots=plan), indent=2)
     if not (marker.exists() and marker.read_text() == info and path.exists() and path.stat().st_size
             and _complete(path, frames)):
         marker.unlink(missing_ok=True)
         encode(path, cuts, frames, sid, report)
         marker.write_text(info)
+    manager.commit(sid, cuts)
     return SceneVisual(sid, path, True, edited=True)
 
 
@@ -240,27 +188,31 @@ def _complete(path, frames):
 
 def assemble(script, visuals, durations, folder, database, video_id, report):
     from . import illustrations, studio
+    from .visual_manager import VisualManager
     from .visuals import fetch_stock_clip
 
+    lengths = [durations[s.scene_id] for s in script.scenes if s.visual_type != "custom_chart"]
+    manager = VisualManager(len(lengths), sum(lengths))
     seen = set()
     for visual in visuals.values():
         if visual.media_path and visual.media_path.stem.startswith(("stock_", "commons_")):
             studio.repeated_media(visual.media_path, seen)
     for index, scene in enumerate(script.scenes):
         sid = scene.scene_id
-        attempts = {"footage": 2, "illustration": 1}
+        searches = 0
 
         def progress(message):
             report(59 + round(7*index/len(script.scenes)), f"Scene {sid} · {message}")
 
         def resolve(kind, query):
-            if not attempts[kind]:
-                return None
-            attempts[kind] -= 1
+            nonlocal searches
             if kind == "illustration":
-                progress("Preparing labeled illustration")
+                progress("Preparing original scene artwork")
                 path = illustrations.generate(query, folder)
             else:
+                if searches >= 2:
+                    return None
+                searches += 1
                 progress("Sourcing " + query)
                 key = hashlib.sha256(query.encode()).hexdigest()[:16]
                 path = fetch_stock_clip(database_path=database, video_id=video_id, scene_id=sid,
@@ -271,7 +223,7 @@ def assemble(script, visuals, durations, folder, database, video_id, report):
 
         try:
             visuals[sid] = edit(scene, script.selected_title, durations[sid], visuals[sid],
-                                folder, progress, resolve)
+                                folder, progress, resolve, manager)
         except (RuntimeError, BrokenPipeError) as exc:
             LOG.warning("Scene %s retaining original visual: %s", sid, exc)
             progress("Motion unavailable · retaining original visual")

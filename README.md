@@ -13,7 +13,22 @@ It combines licensed assets, original local 3D product animation and reviewed
 evidence. Charts keep their original data. Both rendering engines play an edited
 sequence once. Cached edits and their shot lists live in `visuals/edit_<scene>.mp4`
 and the corresponding JSON file. If no shot fits or the GPU is unavailable,
-production can still use evidence artwork. Set `STORYFOUNDRY_MOTION=0` to opt out.
+production can still use evidence artwork. Set `STORYFOUNDRY_MOTION=0` to opt out
+for local renders.
+
+The Saturday manager can request one cached visual storyboard from Gemini
+when narration cues are missing or stale. It never revises approved narration.
+The visual manager plans across the film. It limits each 3D model to three
+appearances with two intervening scenes, checks images for near duplicates
+and avoids cycling the same shots to fill time. Review the actual shot counts
+and reasons for any hold in `data/runs/<id>/visual_quality.json`.
+
+Automatic scheduling requires multiple distinct shots in at least two thirds
+of non-chart scenes for long stories. Missing shot lists, repeated media,
+stills over 16 seconds in an edited scene or excessive model reuse can
+also hold a release. The manager tries another
+eligible story while the weekly attempt limit and available topics permit.
+Disabling motion can therefore prevent automatic scheduling.
 
 For an offline sample using a saved script and MP3, run
 
@@ -30,11 +45,13 @@ Optional settings in your local `.env`
 - `PEXELS_API_KEY` and/or `PIXABAY_API_KEY` enable licensed video search.
   Wikimedia Commons is the keyless fallback. Each scene permits up to two
   additional footage searches beyond its original asset.
-- For labeled AI stills, use a Cloudflare **Workers Free** account. Set
+- For AI stills, use a Cloudflare **Workers Free** account. Set
   `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_TOKEN` and `STORYFOUNDRY_FLUX=1`.
-  This sends a short subject description for at most one illustration request
-  per scene per run to FLUX.1 Schnell. Images are cached locally. The switch
-  defaults off. The app cannot verify your billing plan. Paid accounts may
+  The editor sends a short subject description to FLUX.1 Schnell, with up
+  to five requests per scene and 42 per documentary per run. It caches images
+  locally and stops requesting them after three consecutive failures.
+  New inserts have no corner label. Weekly uploads still declare synthetic media.
+  The switch defaults off. The app cannot verify your billing plan. Paid accounts may
   incur charges, so keep it off there. No Gemini video generation is enabled.
 
 ## Saturday production

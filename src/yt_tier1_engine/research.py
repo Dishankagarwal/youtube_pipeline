@@ -427,7 +427,7 @@ def research_video(
     video_id = topic.video_id
     config = load_config(config_path)
     from . import team
-    audience = team.brief("research", "audience") + audience_instructions(config, audience_brief(database_path, video_id))
+    audience = team.brief("manager", "research", "audience") + audience_instructions(config, audience_brief(database_path, video_id))
     research_config = config.get("research", {})
     model_chain = configured_model_chain(
         config["models"].get("research"),

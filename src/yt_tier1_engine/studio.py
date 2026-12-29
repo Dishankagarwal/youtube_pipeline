@@ -311,9 +311,12 @@ def verify_chart(scene, dossier):
 def shot_summary(folder):
     """Count only clips actually selected for the master, never unused downloads."""
     from .stage import MODELS
+    from .visual_manager import GAP
     from collections import Counter
     counts = Counter()
     animations = Counter()
+    last = {}
+    sources = set()
     try:
         ids = json.loads((folder/"motion_scenes.json").read_text(encoding="utf8"))
     except (OSError, ValueError):
@@ -322,20 +325,41 @@ def shot_summary(folder):
         return {}
     for sid in ids:
         if type(sid) != int:
+            counts["missing_lists"] += 1
             continue
         try:
             record = json.loads((folder/"visuals"/f"edit_{sid}.json").read_text(encoding="utf8"))
             names = [Path(cut["shot"]).name for cut in record["shots"]]
+            if not names:
+                raise ValueError("Empty shot list")
+            if "frames" in record:
+                starts = [cut["frame"] for cut in record["shots"]] + [record["frames"]]
+                if (starts[0] != 0 or record["fps"] <= 0
+                        or any(end <= start for start, end in zip(starts, starts[1:]))):
+                    raise ValueError("Invalid shot timing")
+                for name, start, end in zip(names, starts, starts[1:]):
+                    if name not in MODELS and Path(name).suffix.lower() != ".mp4":
+                        counts["longest_still_seconds"] = max(
+                            counts["longest_still_seconds"], round((end-start)/record["fps"], 1))
         except (OSError, ValueError, TypeError, KeyError):
             counts["missing_lists"] += 1
             continue
         counts["edited_scenes"] += 1
         if len(set(names)) < 2:
             counts["single_asset_scenes"] += 1
+        for cut in record["shots"]:
+            asset = cut["shot"]
+            if asset not in MODELS:
+                if asset in sources:
+                    counts["reused_assets"] += 1
+                sources.add(asset)
         for name in names:
             if name in MODELS:
                 counts["animated"] += 1
                 animations[name] += 1
+                if sid - last.get(name, -GAP) < GAP:
+                    counts["close_repeats"] += 1
+                last[name] = sid
             elif name.startswith("flux_"):
                 counts["illustrated"] += 1
             elif name.startswith(("commons_", "stock_")):
@@ -343,6 +367,28 @@ def shot_summary(folder):
             else:
                 counts["other"] += 1
     return {**counts, "animation_uses": dict(animations)}
+
+
+def check_mix(shots, eligible):
+    """A full-length automated release must have varied, auditable coverage."""
+    from .visual_manager import MAX_APPEARANCES
+
+    issues = []
+    if shots.get("missing_lists"):
+        issues.append("The manager could not verify every edited shot list")
+    if shots.get("reused_assets"):
+        issues.append("Identical media appears multiple times in the cut")
+    if shots.get("close_repeats"):
+        issues.append("A 3D model returns before two intervening scenes")
+    if shots.get("longest_still_seconds", 0) > 16:
+        issues.append(f"Still image held for {shots['longest_still_seconds']} seconds (maximum 16)")
+    for model, uses in shots.get("animation_uses", {}).items():
+        if uses > MAX_APPEARANCES:
+            issues.append(f"Repeated {model} animation {uses} times (maximum {MAX_APPEARANCES})")
+    varied = shots.get("edited_scenes", 0) - shots.get("single_asset_scenes", 0)
+    if eligible >= 3 and varied * 3 < eligible * 2:
+        issues.append(f"Only {varied} of {eligible} non-chart scenes have multiple distinct shots")
+    return issues
 
 
 def quality(folder, script, master=None):
@@ -358,11 +404,8 @@ def quality(folder, script, master=None):
     shots = shot_summary(folder)
     if shots.get("single_asset_scenes"):
         warnings.append(f"{shots['single_asset_scenes']} edited scenes use only one visual asset")
-    if shots.get("missing_lists"):
-        warnings.append("Some shot lists are missing or unreadable")
-    for model, uses in shots.get("animation_uses", {}).items():
-        if uses >= 6 and uses * 5 >= shots["animated"]:
-            warnings.append(f"Repeated {model} animation in {uses} of {shots['animated']} 3D shots")
+    if getattr(script, "creative_plan", None):
+        issues.extend(check_mix(shots, sum(s.visual_type != "custom_chart" for s in script.scenes)))
     for i,frame in enumerate(frames):
         if ImageStat.Stat(frame).stddev[0] < 4:
             blank += 1

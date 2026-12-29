@@ -13,7 +13,7 @@ def test_missing_beats_use_brief_once_and_audit_actual_shots(tmp_path, monkeypat
     folder = tmp_path / "visuals"
     folder.mkdir()
     image = folder / "flux_demo.jpg"
-    image.write_bytes(b"illustration")
+    Image.linear_gradient("L").save(image)
     calls = []
     def resolve(kind, query):
         calls.append((kind, query))
@@ -131,6 +131,8 @@ def test_cloud_images_disabled_by_default_and_cached(tmp_path, monkeypatch):
     assert len(calls) == 1 and "secret" not in str(calls)
     with Image.open(path) as image:
         assert image.size == (1280,720)
+        # A solid black provider response stays black, including the former label area.
+        assert image.getextrema() == ((0, 0),) * 3
 
 
 def test_edit_plays_once_in_both_engines(tmp_path, monkeypatch):

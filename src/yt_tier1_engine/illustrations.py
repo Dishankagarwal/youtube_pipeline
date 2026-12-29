@@ -8,9 +8,7 @@ from pathlib import Path
 import re
 
 import httpx
-from PIL import Image, ImageDraw, ImageOps
-
-from .visuals import _font
+from PIL import Image, ImageOps
 
 MODEL = "@cf/black-forest-labs/flux-1-schnell"
 
@@ -22,13 +20,17 @@ def generate(subject: str, folder: Path) -> Path | None:
             or not re.fullmatch("[a-fA-F0-9]{32}", account)):
         return None
     prompt = (
-        f"Editorial illustration of {subject[:90]}. Tactile miniature practical set, "
-        "detailed cinematic lighting, tungsten highlights, blue hour shadows, "
-        "35mm lens, shallow depth, centered wide composition, no words, no logos, "
-        "no identifiable people, no charts or screenshots."
+        f"Single full-bleed cinematic editorial scene. {subject[:200]}. "
+        "Compose for a horizontal 16:9 documentary frame with the action inside the middle "
+        "horizontal band. Layer foreground, subject and environment. Natural perspective, "
+        "physically plausible materials, controlled highlights, motivated practical light, "
+        "rich shadow detail, restrained film grain. Show the decisive instant of the action. "
+        "Use anonymous subjects, unbranded objects, blank surfaces and screens facing away. "
+        "No typography, lettering, titles, labels, subtitles, signs, logos, UI, diagrams, "
+        "split screen, collage, watermarks, recognizable people or fabricated news imagery."
     )
     path = folder / ("flux_" + hashlib.sha256(prompt.encode()).hexdigest()[:20] + ".jpg")
-    if path.is_file():
+    if path.is_file() and path.stat().st_size:
         return path
     try:
         response = httpx.post(f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{MODEL}",
@@ -38,9 +40,6 @@ def generate(subject: str, folder: Path) -> Path | None:
         payload = base64.b64decode(response.json()["result"]["image"], validate=True)
         with Image.open(io.BytesIO(payload)) as image:
             frame = ImageOps.fit(image.convert("RGB"), (1280, 720), Image.Resampling.LANCZOS)
-        draw = ImageDraw.Draw(frame)
-        draw.text((32, 30), "AI ILLUSTRATION", font=_font(22, True), fill="white",
-                  stroke_width=3, stroke_fill="black")
         folder.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".part")
         frame.save(tmp, format="JPEG", quality=94)

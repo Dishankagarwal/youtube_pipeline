@@ -19,6 +19,13 @@ in package data. Edited scenes play once without a second zoom or title overlay.
 Use `motion-preview` for offline checks. Keep generated illustrations opt-in,
 preserve stock licenses and retain source and chart verification.
 
+On supervised renders, `director.complete_storyboard` can recover missing
+spoken cues with one cached visual-only request. Preserve approved narration.
+Share one `VisualManager` across the entire film. Keep the limits on model
+reuse, duplicate detection and per-film image calls in `visual_manager.py`.
+Check the rendered shot lists with `studio.check_mix` before scheduling.
+Keep synthetic disclosure in YouTube metadata and labels out of the artwork.
+
 ## StoryFoundry 2.0 phases 10–12
 
 Supervised runs in weekly.py use automation.py for grouped independent

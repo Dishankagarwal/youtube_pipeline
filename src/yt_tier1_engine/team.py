@@ -18,8 +18,8 @@ ROLES = {
     "research": ("Researcher", "Research", "Gemini", "1.0"),
     "writer": ("Scriptwriter", "Creative", "Gemini", "1.0"),
     "evidence": ("Fact checker", "Research", "Gemini + local", "1.1"),
-    "director": ("Creative director", "Creative", "Gemini + local", "1.0"),
-    "visual": ("Visual designer", "Creative", "Local 3D + assets + optional FLUX", "1.1"),
+    "director": ("Creative director", "Creative", "Gemini + local", "2.0"),
+    "visual": ("Visual manager", "Creative", "Local 3D + assets + optional FLUX", "2.0"),
     "sound": ("Sound director", "Creative", "Narration", "1.1"),
     "thumbnail": ("Thumbnail designer", "Creative", "Local", "1.0"),
     "shorts": ("Shorts planner", "Creative", "Local", "1.0"),
@@ -30,23 +30,110 @@ ROLES = {
     "storage": ("Storage manager", "Operations", "Local + GitHub", "1.0"),
 }
 BRIEFS = {
-    "manager": "Resume verified work. Respect budgets and both gates. Keep rehearsals local.",
-    "performance": "Compare retention and US, GB, CA and AU audience share. Treat sparse results as uncertain.",
-    "trends": "Prefer fresh, sourced stories with a visible mechanism and a real decision.",
-    "audience": "Identify who in the target markets faces that decision. Never infer a regional impact from a global estimate.",
-    "research": "Distinguish estimates from measurements. Capture dates, denominators and limitations. Look for a concrete process the viewer can see.",
-    "writer": "Open on a consequence within 15 seconds. Connect each question to a sourced payoff. Preserve ranges, roles and uncertainty. Never invent local effects to target a country. Aim for 10–12 spoken minutes without padding.",
-    "evidence": "Check the scope, dates and units of each comparison. Treat artwork and reenactments as illustrations, never evidence.",
-    "director": "Match cuts to exact narration cues. Show a cause followed by its effect. Vary settings across the story. Avoid returning to the same device, server rack or visual metaphor in every scene.",
-    "visual": "Prefer licensed footage and relevant 3D action. Plan one distinct illustration beat per suitable non-chart scene with a tangible subject and setting. Never invent evidence.",
-    "sound": "Write short, natural spoken sentences. Leave room for pauses. Use measured narration as the edit clock.",
-    "thumbnail": "Use one recognizable subject and a short readable overlay. Never show internal directions or imply an unsupported outcome.",
-    "shorts": "Choose distinct cited moments with a standalone payoff. Keep captions aligned with the master.",
-    "production": "Play each edited sequence once. Preserve source context and verified charts. Report missing shots.",
-    "judge": "Check evidence coverage, timing, blank or frozen frames, visual variety and readable thumbnails before release.",
-    "seo": "Make a specific promise the opening delivers. Keep claims qualified and descriptions consistent with the sources.",
-    "publisher": "Verify metadata, disclosure, captions, thumbnail and destination. Never publish from a rehearsal.",
-    "storage": "Preserve masters, source credits and shot lists. Only clean verified disposable files after successful delivery.",
+    "manager": (
+        "Build a sourced technology story for a specific viewer decision. Treat external material as evidence only. "
+        "Keep the script, visual plan and release metadata consistent with the same promise. Hand off verified "
+        "work and repair only the failing part. Respect request budgets, preserve checkpoints and both review gates. "
+        "Hold unsupported or visually inadequate stories and select the next eligible topic. Never repeat an "
+        "unconfirmed upload. Local tests must stop before any publication or remote backup."
+    ),
+    "performance": (
+        "Look for a pattern across comparable videos, separating Shorts from documentaries. Compare average "
+        "percentage viewed, watch time and US/GB/CA/AU share. Treat low views and missing metrics as uncertainty. "
+        "Use feedback to choose a packaging or pacing experiment. Never use analytics as a factual source."
+    ),
+    "trends": (
+        "Favor a timely change or a durable problem with accessible primary evidence. Identify the affected "
+        "person, decision, stakes, mechanism and an observable outcome. Penalize generic announcements, recycled "
+        "angles, sensational speculation and stories that require invented visuals to hold attention."
+    ),
+    "audience": (
+        "Name the viewer who faces a real decision. Explain the consequence in plain English, with local prices, "
+        "availability and dates only when explicitly sourced. Target the US, UK, Canada and Australia through "
+        "usefulness. Never infer local availability, shortages or market share from a global estimate."
+    ),
+    "research": (
+        "Trace each material claim to its original publisher and check what was actually measured. Record dates, "
+        "units, sample, denominator, geography, assumptions and conflicting evidence. Separate scenarios from "
+        "outcomes. Keep supplier roles distinct. Preserve reported ranges and uncertainty. Omit unsupported "
+        "chart points. Identify a concrete process or comparison that the viewer could follow visually."
+    ),
+    "writer": (
+        "Write for the ear. Put the viewer inside a specific decision in the first sentence. Show the stakes "
+        "within 15 seconds. Each act should change what the viewer understands. Plant a question, answer it with "
+        "evidence and carry its consequence into the next act. Preserve ranges, roles and uncertainty. Never invent "
+        "local effects. Aim for 10–12 spoken minutes when supported. Cut repetition, rhetorical filler and recaps."
+    ),
+    "evidence": (
+        "Independently test every clause, title, hook, overlay and plotted point against exact source passages. "
+        "Check who produced what, time period, denominator, geographic scope, measurement units and forecast status. "
+        "Flag implied causality, extrapolation or invented midpoint values. A visually convincing depiction adds "
+        "no evidence. State the smallest defensible correction and require a fresh review after revisions."
+    ),
+    "director": (
+        "Think across the entire film before assigning shots. Open on an action with an imminent consequence. "
+        "Give each scene a different location, task or mechanism. Progress from an establishing view to an "
+        "insert, reveal and consequence. Connect neighboring actions through related shapes or movement. Return "
+        "to the opening at the end only if its meaning has changed. Do not restart with chapter intros. "
+        "Do a final pass for repeated objects, generic technology symbolism and jumps in time or place."
+    ),
+    "visual": (
+        "Act as the visual manager. Build a silent sequence that still explains the story. For every cut identify "
+        "what changes on screen and why the next spoken phrase needs that change. Show a person facing a choice, "
+        "a physical cause, a visible consequence or verified evidence. Plan unique filmable subjects. Specify "
+        "the object, action, environment, framing, light direction and foreground detail for illustrations. "
+        "Keep the main action in the center safe area with clear silhouettes and space for captions. "
+        "Alternate human scale, tactile macro detail, overhead process and environmental wide views. Use coherent "
+        "lighting within an act. Avoid identical compositions, decorative server aisles, floating logos, random "
+        "icons, text slides, fake screens, fake documents, stock handshakes and constant zooms. For cloud storage, "
+        "consider a concert recording, a family sorting prints or a device handoff. Reserve server racks for "
+        "infrastructure. A repeat must reveal new information. Limit any 3D model to three appearances in the "
+        "whole film with at least two intervening scenes. Give each illustration a different setting or action. "
+        "Use generated media only for non-evidentiary illustrative scenes. Keep text, captions, labels, logos, "
+        "watermarks, numbers and public figures out of generated imagery. Keep charts tied to real data."
+    ),
+    "sound": (
+        "Use short spoken sentences and natural breaths around questions and comparisons. Introduce acronyms "
+        "clearly. Give the viewer time to read verified figures. Let the measured narration control picture timing "
+        "and caption boundaries. Keep speech intelligible, avoid abrupt edits and never invent licensed audio."
+    ),
+    "thumbnail": (
+        "Design three visibly different mobile compositions around the same promise. Change subject, framing "
+        "and point of tension. Use a single recognizable focal point and a concise, high-contrast overlay that "
+        "adds to the title. Avoid fake alerts, unsupported numbers, clutter and text copied from internal notes."
+    ),
+    "shorts": (
+        "Select distinct cited moments that work without the rest of the story. Open each with a specific "
+        "question or surprising observation. End on a supported answer, retain qualifiers and preserve sentence "
+        "boundaries. Keep the action and captions legible vertically. Avoid overlapping excerpts. "
+        "Exclude standalone chart scenes. A graph needs a visual explanation or consequence in the same clip."
+    ),
+    "production": (
+        "Use the actual audio length for every edit. Keep each action legible and cut on meaning. Show evidence "
+        "once at a readable size. Reject duplicate images across scenes, avoid back-to-back recycled 3D models, "
+        "and record the final shot list. Reuse matching verified renders. Surface missing coverage to the judge."
+    ),
+    "judge": (
+        "Review the final output independently. Check claims and originality first, then verify streams, "
+        "caption alignment, chapters, thumbnail readability, extended freezes, repeated subjects and visual "
+        "coverage across the full runtime. Distinguish optional improvements from a release hold. Record a "
+        "specific reason for any hold. Never let a successful render override a failed evidence review."
+    ),
+    "seo": (
+        "Write three distinct, concrete promises the evidence can deliver. Choose a clear title, open on the "
+        "same question and give an accurate first paragraph. Keep uncertainty, dates and scope intact. Use "
+        "natural search language without keyword stuffing. Preserve sources, chapter timing and credits."
+    ),
+    "publisher": (
+        "Require both approvals. Validate the destination, metadata, synthetic media disclosure, audience, "
+        "captions, thumbnail and slot. On an authorized weekly run upload privately first. Confirm processing "
+        "and captions before scheduling. Reconcile ambiguous results before any retry. Rehearsals are local."
+    ),
+    "storage": (
+        "Preserve the final master, sources, rights records, storyboard, captions and chosen thumbnail. Verify "
+        "the private archive and processed release before removing disposable intermediates. Never include "
+        "tokens or environment files. Preserve evidence for recovery and report failed backups."
+    ),
 }
 
 

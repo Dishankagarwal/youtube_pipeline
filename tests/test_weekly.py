@@ -102,6 +102,33 @@ def test_shorts_schedule_once_and_verify_parent(batch, tmp_path, monkeypatch, lo
     assert weekly.overview(database)[0]["shorts"][0]["youtube_id"]=="one"
 
 
+def test_visual_hold_selects_a_new_story_before_upload(batch, tmp_path, monkeypatch):
+    from yt_tier1_engine import studio
+
+    database, service, _ = batch
+    first = weekly._candidates(database)[0]
+
+    def render(video_id, output_dir, **kwargs):
+        folder = output_dir / str(video_id)
+        folder.mkdir(exist_ok=True)
+        (folder / "final.mp4").write_bytes(b"render")
+        db.transition_video(database, video_id, "RENDERED")
+
+    def inspect(folder, script):
+        uses = 19 if folder.name == str(first) else 2
+        shots = dict(edited_scenes=14, animation_uses={"handset": uses})
+        return dict(shots=shots, issues=studio.check_mix(shots, 14), warnings=[], choice=2)
+
+    monkeypatch.setattr(weekly.render, "build_approved_video", render)
+    monkeypatch.setattr(studio, "quality", inspect)
+    result = weekly.run_weekly(database, None, tmp_path)
+    assert result["held"] == [first]
+    assert db.get_upload_record(database, first)["status"] == "RENDERED"
+    sent = [c.args[1] for c in weekly.upload_yt.upload_video.call_args_list]
+    assert first not in sent and len(set(sent)) == len(sent) == 3
+    assert service.videos.return_value.update.call_count == 3
+
+
 def test_every_specialist_has_a_visible_brief(batch):
     database, _, _ = batch
     team = weekly.team

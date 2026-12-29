@@ -431,7 +431,13 @@ async function loadTeam() {
       head.append(node("strong", "", agent.name), node("span", "team-state " + status, status));
       const t = agent.totals;
       row.append(head, node("small", "", agent.engine + " · v" + agent.version));
-      if (agent.brief) row.append(node("p", "", agent.brief));
+      if (agent.brief) {
+        const brief = node("details", "team-brief");
+        brief.open = Boolean(document.getElementById("brief-" + agent.role)?.open);
+        brief.id = "brief-" + agent.role;
+        brief.append(node("summary", "", "Role instructions"), node("p", "", agent.brief));
+        row.append(brief);
+      }
       if (latest) row.append(node("p", "", (latest.video_id ? "#" + latest.video_id + " · " : "") + latest.assignment));
       if (t.attempts) row.append(node("small", "",
         `${t.completed}/${t.attempts} completed · ${t.held} held · ${t.failed} failed · avg ${(t.average_ms / 1000).toFixed(1)}s`));

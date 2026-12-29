@@ -339,6 +339,7 @@ h1 {
 .team-member { padding: 11px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; font-size: 13px; }
 .team-member small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; }
 .team-member p { margin: 5px 0 0; line-height: 1.5; }
+.team-member .team-brief summary { margin-top: 7px; color: var(--accent); font-size: 13px; }
 .team-state { font-size: 11px; color: var(--muted); text-transform: uppercase; }
 .team-state.running, .team-state.completed { color: #c2ef74; }
 .team-state.warning, .team-state.held, .team-state.failed { color: #ffc070; }

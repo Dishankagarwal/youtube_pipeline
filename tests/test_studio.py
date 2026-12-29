@@ -20,6 +20,8 @@ def test_cited_nonoverlapping_edits_and_local_captions(tmp_path):
     edits = shorts.select(story,srt,3,"2.0")
     assert [scene.scene_id for scene,_ in edits] == [1,3]
     assert len(edits[0][1]) == 2
+    scenes[2].visual_type = "custom_chart"
+    assert [s.scene_id for s, _ in shorts.select(story, srt, 3, "2.0")] == [1]
     shorts._captions(edits[1][1], tmp_path/"clip.srt")
     assert "00:00:00,000 --> 00:00:28,000" in (tmp_path/"clip.srt").read_text()
     scenes[0].narration = "Changed?"
