@@ -134,6 +134,11 @@ def initialize_database(database_path: str | Path) -> None:
                 tokens INTEGER, estimated_inr REAL
             )
         """)
+        usage_columns = {row["name"] for row in connection.execute("PRAGMA table_info(gemini_usage)")}
+        if "failure_kind" not in usage_columns:
+            connection.execute("ALTER TABLE gemini_usage ADD COLUMN failure_kind TEXT")
+        if "elapsed_ms" not in usage_columns:
+            connection.execute("ALTER TABLE gemini_usage ADD COLUMN elapsed_ms INTEGER")
         connection.execute("CREATE INDEX IF NOT EXISTS usage_day ON gemini_usage(day)")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS gemini_limits (

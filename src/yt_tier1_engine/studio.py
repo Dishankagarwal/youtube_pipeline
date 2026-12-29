@@ -175,7 +175,8 @@ def poster(text, index, title):
     start = 64
     mark(draw,start,66,1.25)
     draw.text((start+66,68),"STORYFOUNDRY",font=_font(26,True),fill=PAPER)
-    size = copy(draw,text.upper(),(start,182,552,440),134,accent)
+    width = 552 if subject(title) else 1120
+    size = copy(draw,text.upper(),(start,182,width,440),134,accent)
     return image, size
 
 
@@ -275,6 +276,16 @@ def best_poster(text, index, title):
     return max([base, *(poster(text,(index+n)%3,title) for n in (1,2))], key=score)[0]
 
 
+def used_fallback(folder, sid):
+    if not (folder/"visuals"/f"scene_{sid}_fallback.png").is_file():
+        return False
+    try:
+        edited = json.loads((folder/"motion_scenes.json").read_text(encoding="utf8"))
+        return not isinstance(edited, list) or sid not in edited
+    except (OSError, ValueError):
+        return True
+
+
 def repeated_media(path, seen):
     import hashlib
     with Path(path).open("rb") as source:
@@ -297,6 +308,43 @@ def verify_chart(scene, dossier):
         raise ValueError("Chart labels, units, sources or values differ from the research dossier.")
 
 
+def shot_summary(folder):
+    """Count only clips actually selected for the master, never unused downloads."""
+    from .stage import MODELS
+    from collections import Counter
+    counts = Counter()
+    animations = Counter()
+    try:
+        ids = json.loads((folder/"motion_scenes.json").read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(ids, list):
+        return {}
+    for sid in ids:
+        if type(sid) != int:
+            continue
+        try:
+            record = json.loads((folder/"visuals"/f"edit_{sid}.json").read_text(encoding="utf8"))
+            names = [Path(cut["shot"]).name for cut in record["shots"]]
+        except (OSError, ValueError, TypeError, KeyError):
+            counts["missing_lists"] += 1
+            continue
+        counts["edited_scenes"] += 1
+        if len(set(names)) < 2:
+            counts["single_asset_scenes"] += 1
+        for name in names:
+            if name in MODELS:
+                counts["animated"] += 1
+                animations[name] += 1
+            elif name.startswith("flux_"):
+                counts["illustrated"] += 1
+            elif name.startswith(("commons_", "stock_")):
+                counts["licensed"] += 1
+            else:
+                counts["other"] += 1
+    return {**counts, "animation_uses": dict(animations)}
+
+
 def quality(folder, script, master=None):
     """Sample decoded pixels and measure mobile thumbnail contrast."""
     folder = Path(folder)
@@ -307,6 +355,14 @@ def quality(folder, script, master=None):
     from PIL import ImageChops
     longest = streak = blank = 0
     issues, warnings = [], []
+    shots = shot_summary(folder)
+    if shots.get("single_asset_scenes"):
+        warnings.append(f"{shots['single_asset_scenes']} edited scenes use only one visual asset")
+    if shots.get("missing_lists"):
+        warnings.append("Some shot lists are missing or unreadable")
+    for model, uses in shots.get("animation_uses", {}).items():
+        if uses >= 6 and uses * 5 >= shots["animated"]:
+            warnings.append(f"Repeated {model} animation in {uses} of {shots['animated']} 3D shots")
     for i,frame in enumerate(frames):
         if ImageStat.Stat(frame).stddev[0] < 4:
             blank += 1
@@ -319,7 +375,7 @@ def quality(folder, script, master=None):
         issues.append("Too many blank or nearly blank samples")
     if longest >= 30:
         issues.append("Unchanged visual for at least 30 seconds")
-    fallback = sum((folder/"visuals"/f"scene_{s.scene_id}_fallback.png").exists() for s in script.scenes)
+    fallback = sum(used_fallback(folder, s.scene_id) for s in script.scenes)
     if fallback:
         warnings.append(f"{fallback} stock scenes used fallback artwork")
     if fallback * 2 > len(script.scenes):
@@ -341,7 +397,7 @@ def quality(folder, script, master=None):
         scores.append(round(min(contrast,80) - max(0,count-4)*8 - flags*15,1))
     if max(scores)<12:
         issues.append("No readable thumbnail candidate")
-    report = dict(samples=len(frames),blank=blank,static_seconds=longest,thumbnail_scores=scores,
+    report = dict(samples=len(frames),blank=blank,static_seconds=longest,thumbnail_scores=scores, shots=shots,
                   issues=issues,warnings=warnings,choice=scores.index(max(scores))+1)
     (folder/"visual_quality.json").write_text(json.dumps(report,indent=2),encoding="utf8")
     return report

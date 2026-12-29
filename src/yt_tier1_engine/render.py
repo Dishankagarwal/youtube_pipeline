@@ -224,6 +224,8 @@ def render_scene_segment(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     beat = duration / _beat_count(duration)
     zoompan = _zoompan_filter(beat if visual.cutaway else 12.0, reverse=zoom_out)
+    if visual.edited:
+        zoompan = "null"
     if visual.is_video:
         visual_filter = (
             "[0:v]scale=1920:1080:force_original_aspect_ratio=increase,"
@@ -231,7 +233,7 @@ def render_scene_segment(
             f"{zoompan},trim=duration={duration:.3f},setpts=PTS-STARTPTS,"
             "format=yuv420p[v]"
         )
-        input_args = ["-stream_loop", "-1", "-i", str(visual.media_path)]
+        input_args = ([] if visual.edited else ["-stream_loop", "-1"]) + ["-i", str(visual.media_path)]
     else:
         visual_filter = (
             f"[0:v]{zoompan},"
@@ -586,7 +588,11 @@ def build_remotion_manifest(
             REMOTION_TRANSITION_FRAMES if scene_index else 0
         )
         chart_spec = scene.chart_spec
-        if chart_spec:
+        if visuals[scene_id].edited:
+            scene_type = "broll"
+            asset_type = "video"
+            asset_path = stage_asset(visuals[scene_id].media_path, f"edit_{scene_id:03}.mp4")
+        elif chart_spec:
             scene_type = "chart"
             asset_path = None
             asset_type = None
@@ -663,6 +669,7 @@ def build_remotion_manifest(
                 "sceneId": scene_id,
                 "sceneType": scene_type,
                 "visualType": scene.visual_type,
+                "edited": visuals[scene_id].edited,
                 "startFrame": visual_start_frame,
                 "durationInFrames": visual_duration,
                 "audioStartFrame": audio_start_frame,
@@ -689,6 +696,10 @@ def build_remotion_manifest(
     visual_beats: list[dict[str, Any]] = []
     for scene_index, scene in enumerate(scenes):
         length = scene["audioDurationInFrames"]
+        if scene["edited"]:
+            visual_beats.append({**scene, "startFrame": scene["audioStartFrame"],
+                                 "durationInFrames": length, "beatIndex": 0})
+            continue
         count = _beat_count(length / fps)
         artwork = visuals[scene["sceneId"]].cutaway
         art_path = stage_asset(artwork, f"cutaway_{scene['sceneId']}.png") if artwork and count > 1 else None
@@ -910,6 +921,9 @@ def preview_scene(
     else:
         artwork = generate_cutaway(scene, script.selected_title, out)
     visual = SceneVisual(scene_id, media, bool(media and media.suffix == ".mp4"), artwork)
+    if script.creative_plan and os.getenv("STORYFOUNDRY_MOTION", "1") != "0":
+        from . import montage
+        visual = montage.edit(scene, script.selected_title, duration, visual, out, lambda _: None)
     path = out / "preview.mp4"
     if engine == "remotion":
         captions = out / "captions.srt"
@@ -1011,7 +1025,13 @@ def build_approved_video(
     durations: dict[int, float] = {}
     for index, audio in enumerate(audio_tracks, start=1):
         durations[audio.scene_id] = _probe_duration(audio.audio_path)
-        report(58 + round(7 * index / len(audio_tracks)), f"Measuring audio {index}/{len(audio_tracks)}")
+        report(58 + round(index / len(audio_tracks)), f"Measuring audio {index}/{len(audio_tracks)}")
+
+    if script.creative_plan and os.getenv("STORYFOUNDRY_MOTION", "1") != "0":
+        from . import montage
+        team.delegate("visual", video_id, "Match narration with footage, illustrations and 3D shots",
+                      montage.assemble, script, visuals, durations, run_directory / "visuals",
+                      database_path, video_id, report)
 
     final_video = run_directory / "final.mp4"
     captions_path = run_directory / "captions.srt"
@@ -1076,6 +1096,8 @@ def build_approved_video(
 
     report(96, "Validating video, captions, and thumbnails")
     _verify_outputs(final_video, captions_path, thumbnails)
+    (run_directory/"motion_scenes.json").write_text(
+        json.dumps([sid for sid, visual in visuals.items() if visual.edited]), encoding="utf8")
     transition_video(database_path, video_id, "RENDERED")
     return RenderResult(
         video_id=video_id,

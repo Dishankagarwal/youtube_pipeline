@@ -130,6 +130,10 @@ def _build_parser() -> argparse.ArgumentParser:
     preview.add_argument("--video-id", required=True, type=int)
     preview.add_argument("--count", type=int, choices=(2,3), default=2)
     preview.add_argument("--output-dir", type=Path, default=Path("data/runs"))
+    motion = commands.add_parser("motion-preview", help="Edit a saved scene offline using cached narration")
+    motion.add_argument("--video-id", type=int, required=True)
+    motion.add_argument("--scene-id", type=int, default=1)
+    motion.add_argument("--output-dir", type=Path, default=Path("data/runs"))
     return parser
 
 
@@ -141,6 +145,10 @@ def main(argv: list[str] | None = None) -> int:
     _load_environment()
     args = _build_parser().parse_args(argv)
     try:
+        if args.command == "motion-preview":
+            from .montage import preview
+            print(preview(args.output_dir / str(args.video_id), args.scene_id))
+            return 0
         if args.command == "youtube-connect":
             from yt_tier1_engine.upload_yt import connect_youtube
 

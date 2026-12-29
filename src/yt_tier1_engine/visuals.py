@@ -49,6 +49,7 @@ class SceneVisual:
     media_path: Path | None
     is_video: bool
     cutaway: Path | None = None
+    edited: bool = False
 
 
 @dataclass(frozen=True)
@@ -951,42 +952,6 @@ def _illustration(index: int, subject: str = "") -> Image.Image:
             draw.polygon([(tip, y+190), (tip+54, y+190), (tip, y+242)], color)
         draw.text((890, 202), "?", font=_font(150, True), anchor="mm", fill="#101729")
         draw.text((1011, 440), "AI", font=_font(137, True), anchor="mm", fill="#101729")
-    elif index % 3 == 0:
-        # Layered neural network
-        layers = [
-            [(cx + 119*(i-2), cy + 82*j - 41*(n-1)) for j in range(n)]
-            for i, n in enumerate((3, 5, 7, 5, 1))
-        ]
-        for left, right in zip(layers, layers[1:]):
-            for a in left:
-                for b in right:
-                    draw.line([a, b], "#47796a", width=2)
-            draw.line([left[len(left)//2], right[len(right)//2]], accent, width=6)
-        for layer in layers:
-            for x, y in layer:
-                r = 28 if len(layer) == 1 else 15
-                draw.ellipse((x-r, y-r, x+r, y+r), accent if y == cy else "#0e2030", accent, 4)
-    elif index % 3 == 1:
-        # Fingerprint ridges, broken up at the scan line.
-        for i in range(1, 19):
-            r = 13*i
-            draw.arc((cx-r, cy-1.2*r, cx+r, cy+1.2*r), 106+i*3, 421-i*2,
-                     accent if i % 4 else "#fff0c4", width=6)
-        draw.rectangle((674, 353, 1226, 367), "#200f24")
-        draw.line((680, 360, 1220, 360), "#fff4c4", 4)
-    else:
-        for axis in range(-4, 5):
-            for sign in (-1, 1):
-                for vertical in (True, False):
-                    points = [(axis*36, sign*174), (axis*36, sign*218), (axis*58, sign*304)]
-                    draw.line([(cx+x, cy+y) if vertical else (cx+y, cy+x) for x,y in points],
-                              "#57adce", width=4)
-        for r in (186, 160, 116):
-            draw.rounded_rectangle((cx-r, cy-r, cx+r, cy+r), 22, "#0d1931", accent, 5)
-        for i in range(4):
-            for j in range(4):
-                x, y = cx-92+i*48, cy-92+j*48
-                draw.rounded_rectangle((x,y,x+40,y+40), 5, accent if i >= j else "#2669ac")
     return image
 
 

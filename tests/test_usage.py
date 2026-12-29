@@ -33,6 +33,70 @@ class UsageTests(unittest.TestCase):
             config=types.GenerateContentConfig(), database_path=self.path, video_id=7,
         )
 
+    @patch("yt_tier1_engine.gemini_models.time.sleep")
+    def test_supervised_skips_failed_endpoint_and_logs_only_categories(self, sleep):
+        from yt_tier1_engine import team
+        self.generate.side_effect = [self.error, self.success, self.success]
+        with team.supervise(self.path):
+            self.call()
+            self.call()
+        self.assertEqual([c.kwargs["model"] for c in self.generate.call_args_list], ["one","two","two"])
+        summary = usage_summary(self.path)
+        self.assertEqual(summary["failures"], [
+            {"model":"one", "reason":"Service unavailable (503)", "attempts":1}])
+        self.assertEqual(summary["today"]["retries"], 0)
+        self.assertIsNotNone(summary["breakdown"][0]["mean_seconds"])
+
+    @patch("yt_tier1_engine.gemini_models.time.sleep")
+    def test_search_quota_is_separate_from_text_and_resets(self, sleep):
+        from yt_tier1_engine import team
+        from yt_tier1_engine.gemini_models import SearchUnavailable
+        busy = errors.APIError(429, {"error":{"status":"RESOURCE_EXHAUSTED","message":"secret detail"}})
+        self.generate.side_effect = [busy, busy, self.success]
+        def search():
+            generate_content_with_fallback(self.client, model_chain=("one","two"),
+                task="grounded research", contents="private text", database_path=self.path,
+                config=types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())]))
+        with team.supervise(self.path):
+            with self.assertRaises(errors.APIError):
+                search()
+            with self.assertRaises(SearchUnavailable):
+                search()
+            self.assertEqual(self.call()[1], "one")
+        self.assertEqual(team.ready_models(("one","two"),search=True), ("one","two"))
+        summary = usage_summary(self.path)
+        self.assertEqual(summary["today"]["requests"],3)
+        self.assertEqual(len(summary["failures"]),2)
+        self.assertNotIn("secret detail",str(summary))
+        self.assertNotIn("private text",str(summary))
+
+    def test_legacy_rows_have_no_invented_error_reason(self):
+        import sqlite3
+        from contextlib import closing
+        path = self.path.with_name("old.db")
+        with closing(sqlite3.connect(path)) as con, con:
+            con.execute("""CREATE TABLE gemini_usage (id INTEGER PRIMARY KEY, day TEXT, task TEXT,
+                model TEXT, video_id INTEGER, retry INTEGER, fallback INTEGER,
+                status TEXT, tokens INTEGER, estimated_inr REAL)""")
+            con.execute("INSERT INTO gemini_usage VALUES (1,?,'test','old',1,0,0,'failed',NULL,NULL)",
+                        (date.today().isoformat(),))
+        initialize_database(path)
+        initialize_database(path)
+        summary = usage_summary(path)
+        self.assertEqual(summary["failures"][0]["reason"],"Cause not recorded")
+        self.assertIsNone(summary["breakdown"][0]["mean_seconds"])
+
+    def test_only_earliest_text_model_probed_until_cooldown_expires(self):
+        from yt_tier1_engine import team
+        with team.supervise(self.path), patch("yt_tier1_engine.team.time.monotonic") as clock:
+            clock.return_value = 1
+            team.record_availability("two", False)
+            clock.return_value = 30
+            team.record_availability("one", False)
+            self.assertEqual(team.ready_models(("one", "two")), ("two",))
+            clock.return_value = 631
+            self.assertEqual(team.ready_models(("one", "two")), ("one", "two"))
+
     @patch.dict("os.environ", {"GEMINI_RATES_INR": '{"two":[100,200]}'})
     @patch("yt_tier1_engine.gemini_models.time.sleep")
     def test_retry_switch_and_token_estimates(self, sleep):

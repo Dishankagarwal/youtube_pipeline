@@ -431,6 +431,7 @@ async function loadTeam() {
       head.append(node("strong", "", agent.name), node("span", "team-state " + status, status));
       const t = agent.totals;
       row.append(head, node("small", "", agent.engine + " · v" + agent.version));
+      if (agent.brief) row.append(node("p", "", agent.brief));
       if (latest) row.append(node("p", "", (latest.video_id ? "#" + latest.video_id + " · " : "") + latest.assignment));
       if (t.attempts) row.append(node("small", "",
         `${t.completed}/${t.attempts} completed · ${t.held} held · ${t.failed} failed · avg ${(t.average_ms / 1000).toFixed(1)}s`));
@@ -1117,7 +1118,7 @@ const limitForm = $("#usage-form");
 const limitInput = $("#daily-limit");
 const limitSave = limitForm.querySelector("button");
 
-function renderUsage({today, month, day, daily_limit, breakdown}) {
+function renderUsage({today, month, day, daily_limit, breakdown, failures = []}) {
   $("#usage-date").textContent = day;
   const cap = daily_limit === null ? "No cap" : daily_limit.toLocaleString();
   const estimate = today.priced === today.requests && today.estimated_inr !== null
@@ -1131,11 +1132,24 @@ function renderUsage({today, month, day, daily_limit, breakdown}) {
   });
   const details = $("#usage-details");
   details.replaceChildren();
+  if (failures.length) {
+    details.append(node("h4", "subsection-title", "Why requests failed today"));
+    for (const failure of failures) {
+      const row = node("div", "health-row");
+      row.append(node("span", "", failure.model + " · " + failure.reason),
+        node("strong", "", String(failure.attempts)));
+      details.append(row);
+    }
+    details.append(node("h4", "subsection-title", "Requests by task"));
+  }
   for (const entry of breakdown) {
     const row = node("div", "health-row");
     const title = entry.video_id ? "Video #" + entry.video_id : "Discovery";
+    const stats = [entry.requests + (entry.requests === 1 ? " call" : " calls")];
+    if (entry.failed) stats.push(entry.failed + " failed");
+    if (entry.mean_seconds != null) stats.push(entry.mean_seconds + "s average");
     row.append(node("span", "", [title, entry.task, entry.model].join(" · ")),
-      node("strong", "", entry.requests + (entry.requests === 1 ? " call" : " calls")));
+      node("strong", "", stats.join(" · ")));
     details.append(row);
   }
   if (!breakdown.length) details.append(node("p", "", "No calls recorded today."));

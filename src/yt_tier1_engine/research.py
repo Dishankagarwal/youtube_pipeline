@@ -20,6 +20,7 @@ from trafilatura.settings import use_config
 
 from yt_tier1_engine.db import DiscoveredVideo, audience_brief, get_discovered_video, save_research_dossier
 from yt_tier1_engine.gemini_models import (
+    SearchUnavailable,
     configured_model_chain,
     gemini_client,
     generate_content_with_fallback,
@@ -175,6 +176,8 @@ def _verify_extractable_source(
 
 
 DOCUMENTARY_RESEARCH = (
+    "Do not turn a reported range into a chart midpoint, interpolate missing dates or "
+    "combine forecasts with observations. Use only explicitly reported chart values. "
     "For a 10-12 minute documentary, seek 8-12 distinct, verifiable facts when available. "
     "Cover the initial stakes, timeline, how the decision worked, alternatives, costs, "
     "counterarguments and outcomes. Prefer concrete examples with dates and units. "
@@ -423,7 +426,8 @@ def research_video(
         raise LookupError(f"Video #{video_id} is not in the DISCOVERED state.")
     video_id = topic.video_id
     config = load_config(config_path)
-    audience = audience_instructions(config, audience_brief(database_path, video_id))
+    from . import team
+    audience = team.brief("research", "audience") + audience_instructions(config, audience_brief(database_path, video_id))
     research_config = config.get("research", {})
     model_chain = configured_model_chain(
         config["models"].get("research"),
@@ -453,8 +457,9 @@ def research_video(
                 task="grounded research",
                 database_path=database_path, video_id=video_id,
             )
-        except genai.errors.APIError as error:
-            if error.code not in (429, 503) and error.status not in ("RESOURCE_EXHAUSTED", "UNAVAILABLE"):
+        except (genai.errors.APIError, SearchUnavailable) as error:
+            if (not isinstance(error, SearchUnavailable) and error.code not in (429, 503)
+                    and error.status not in ("RESOURCE_EXHAUSTED", "UNAVAILABLE")):
                 raise
             research_mode = "direct-source"
             report(42, "Grounded search unavailable; preparing the primary source")
@@ -553,6 +558,17 @@ def research_video(
     allowed_urls.update(source["url"] for source in grounded_sources)
     _verify_citations(dossier, allowed_urls)
     _verify_extractable_source(dossier, extracted_sources)
+    if team.supervised() and dossier.chart_datasets:
+        from .review import chart_values_present
+        # Filter before assigning chart IDs so the saved dossier and renderer agree.
+        original = len(dossier.chart_datasets)
+        dossier.chart_datasets = [
+            chart for chart in dossier.chart_datasets
+            if chart_values_present(chart.model_dump(mode="json"), extracted_sources)
+        ]
+        if len(dossier.chart_datasets) < original:
+            team.decision(video_id, "Chart evidence", "Omitted charts with figures absent from their sources.",
+                          "warning", "research")
     dossier_json = dossier.model_dump_json(indent=2)
     report(96, "Saving the verified research dossier")
     run_directory = Path(output_dir) / str(video_id)

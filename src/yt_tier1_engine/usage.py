@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import time
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
@@ -40,6 +41,27 @@ def _estimate(model: str, metadata: Any, tokens: int) -> float | None:
         return None
 
 
+def failure_kind(error):
+    """Persist only fixed categories, never API text, URLs, keys or prompts."""
+    from .job_control import Stopped
+    if isinstance(error, Stopped):
+        return "Stopped"
+    code = getattr(error, "code", None)
+    status = getattr(error, "status", None)
+    if code == 429 or status == "RESOURCE_EXHAUSTED":
+        return "Quota or rate limit (429)"
+    if code == 503 or status == "UNAVAILABLE":
+        return "Service unavailable (503)"
+    if (isinstance(error, TimeoutError) or code in (408, 504)
+            or status == "DEADLINE_EXCEEDED" or "Timeout" in type(error).__name__):
+        return "Timeout"
+    if type(code) is int and 400 <= code < 600:
+        return f"HTTP {code}"
+    if isinstance(error, OSError) or type(error).__name__ in ("ConnectError", "NetworkError"):
+        return "Network error"
+    return "Other error"
+
+
 @contextmanager
 def track_request(
     database: str | Path | None, *, model: str, task: str, video_id: int | None,
@@ -67,10 +89,16 @@ def track_request(
             (day, task, model, video_id, retry, fallback),
         ).lastrowid
     status = "failed"
+    failure = None
+    started = time.monotonic()
     try:
         yield result
         status = "success"
+    except Exception as error:
+        failure = failure_kind(error)
+        raise
     finally:
+        elapsed = round((time.monotonic()-started) * 1000)
         metadata = getattr(result.get("response"), "usage_metadata", None)
         tokens = getattr(metadata, "total_token_count", None)
         if type(tokens) is not int or not 0 <= tokens < 2**63:
@@ -78,8 +106,9 @@ def track_request(
         estimate = _estimate(model, metadata, tokens) if tokens is not None else None
         with _connect(database) as db:
             db.execute(
-                "UPDATE gemini_usage SET status=?, tokens=?, estimated_inr=? WHERE id=?",
-                (status, tokens, estimate, request_id),
+                "UPDATE gemini_usage SET status=?, tokens=?, estimated_inr=?, "
+                "failure_kind=?, elapsed_ms=? WHERE id=?",
+                (status, tokens, estimate, failure, elapsed, request_id),
             )
 
 
@@ -99,10 +128,17 @@ def usage_summary(database: Path) -> dict:
             """, (start, day)).fetchone())
 
         breakdown = db.execute("""
-            SELECT video_id, task, model, count(*) AS requests, sum(tokens) AS tokens
+            SELECT video_id, task, model, count(*) AS requests, sum(tokens) AS tokens,
+                   sum(status='failed') AS failed, round(avg(elapsed_ms)/1000.0,1) AS mean_seconds
             FROM gemini_usage WHERE day=? GROUP BY video_id, task, model ORDER BY max(id) DESC
         """, (day,)).fetchall()
+        failures = db.execute("""
+            SELECT model, coalesce(failure_kind,'Cause not recorded') AS reason, count(*) AS attempts
+            FROM gemini_usage WHERE day=? AND status='failed'
+            GROUP BY model, failure_kind ORDER BY attempts DESC
+        """, (day,)).fetchall()
         return {
+            "failures": [dict(row) for row in failures],
             "day": day, "daily_limit": _daily_limit(db), "today": totals(day),
             "month": totals(day[:8] + "01"), "breakdown": [dict(row) for row in breakdown],
         }

@@ -128,6 +128,32 @@ class GeneratedScene(BaseModel):
         return self
 
 
+def _tidy_visual_fields(payload):
+    """Repair presentation only, before the independent evidence review."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("scenes"), list):
+        return payload
+    for scene in payload["scenes"]:
+        if not isinstance(scene, dict):
+            continue
+        headline = scene.get("on_screen_text")
+        detail = scene.get("key_takeaway")
+        if not isinstance(headline, str) or not isinstance(detail, str):
+            continue
+        if 0 < len(headline.split()) < 3:
+            headline = "Inside " + headline if len(headline.split()) == 2 else "Understanding the " + headline
+            scene["on_screen_text"] = headline
+        if 3 <= len(headline.split()) <= 8 and len(detail.split()) > 20:
+            scene["key_takeaway"] = headline
+        if scene.get("visual_type") == "stock_video":
+            terms = scene.get("visual_search_terms") or ""
+            if isinstance(terms, str) and not 2 <= len(terms.split()) <= 4:
+                query = terms if len(terms.split()) >= 2 else headline
+                scene["visual_search_terms"] = " ".join(query.split()[:4])
+        elif "visual_search_terms" in scene:
+            scene["visual_search_terms"] = None
+    return payload
+
+
 class BodyPass(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -485,6 +511,13 @@ def _structured_response(
     single_attempt: bool = False,
 ) -> ResponseModel:
     schema = gemini_json_schema(response_model)
+    if response_model is BodyPass and team.supervised():
+        # Require the shot list on new requests while accepting saved legacy drafts.
+        definitions = schema["$defs"]
+        generated = definitions["GeneratedScene"]
+        generated["required"].append("direction")
+        generated["properties"]["direction"] = {"$ref": "#/$defs/Direction"}
+        definitions["Direction"]["required"].append("beats")
     key = hashlib.sha256(json.dumps(
         [model_chain, schema, prompt, single_attempt], sort_keys=True,
     ).encode()).hexdigest()
@@ -517,9 +550,12 @@ def _structured_response(
     )
     if not getattr(response, "text", None):
         raise RuntimeError(f"Gemini returned an empty {task} response.")
-    parsed = response_model.model_validate_json(response.text)
+    raw = response.text
+    if response_model is BodyPass and team.supervised():
+        raw = json.dumps(_tidy_visual_fields(json.loads(raw)))
+    parsed = response_model.model_validate_json(raw)
     validate(parsed)
-    save_draft_checkpoint(database_path, video_id, stage, key, response.text)
+    save_draft_checkpoint(database_path, video_id, stage, key, raw)
     return parsed
 
 
@@ -736,7 +772,7 @@ def _body_prompt(
         + caveat_instructions
         + " "
         "Every scene needs a punchy on_screen_text headline of 3-8 words and a "
-        "concise key_takeaway (one sentence, no narration paragraph). Make each "
+        "concise key_takeaway (one sentence of 1-20 words, no narration paragraph). Make each "
         "headline and takeaway distinct and factual; never repeat the same "
         "uncertainty caveat across consecutive scenes. For "
         "stock_video scenes, provide visual_search_terms containing only 2-4 "
@@ -920,7 +956,7 @@ def generate_script(
         report(10, "Asking Gemini for titles, thumbnails, and opening hook")
         package = team.delegate("seo", resolved_video_id, "Write titles, hook and description", _structured_response,
             client, model_chain=model_chain, database_path=database_path, video_id=resolved_video_id,
-            prompt=audience + _packaging_prompt(dossier, claim_catalog, weekly_feedback,
+            prompt=audience + team.brief("performance", "seo", "thumbnail") + _packaging_prompt(dossier, claim_catalog, weekly_feedback,
                                      allow_uncorroborated=allow_uncorroborated),
             response_model=PackagingPass, task="script packaging", report=report, progress=12,
             validate=lambda p: _validate_packaging(
@@ -936,7 +972,7 @@ def generate_script(
         report(48, "Packaging checked; asking Gemini for narration scenes")
         body = team.delegate("writer", resolved_video_id, "Draft the documentary and scene briefs", _structured_response,
             client, model_chain=model_chain, database_path=database_path, video_id=resolved_video_id,
-            prompt=audience + _body_prompt(dossier, package, claim_catalog, chart_catalog,
+            prompt=audience + team.brief("writer", "director", "visual", "sound", "shorts") + _body_prompt(dossier, package, claim_catalog, chart_catalog,
                                             weekly_feedback, expected_format, wpm),
             response_model=BodyPass, task="script body", report=report, progress=50,
             validate=validate_body,

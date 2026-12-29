@@ -150,6 +150,11 @@ def _produce(database, config, output, vid, report):
     if (folder / "final.mp4").is_file():
         from .studio import quality
         audit = team.delegate("judge", vid, "Inspect rendered frames and thumbnail readability", quality, folder, script)
+        if audit.get("shots"):
+            counts = audit["shots"]
+            team.decision(vid, "Visual mix", f"{counts.get('animated', 0)} 3D shots, "
+                          f"{counts.get('illustrated', 0)} AI inserts, {counts.get('licensed', 0)} licensed shots",
+                          role="judge")
         if audit["issues"]:
             reason = ", ".join(audit["issues"])
             team.decision(vid, "Visual quality", reason, "held", "judge")
@@ -193,7 +198,7 @@ def recover(action, report, vid=None, *, slot=None):
                 delay = int((reset-now).total_seconds())
             if slot and datetime.now(UTC)+timedelta(seconds=delay, minutes=10) >= datetime.fromisoformat(slot):
                 raise
-            message = f"Retry {attempt+2}/3 in {delay}s from saved work ({type(error).__name__})"
+            message = f"Retry {attempt+2}/3 in {delay}s from saved work ({team.failure_summary(error)})"
             team.decision(vid, "Recovery", message, "warning")
             report(message)
             for _ in range(delay):
@@ -229,11 +234,13 @@ def local_test(database, config, output, vid, report):
             return None
         folder = Path(output)/str(vid)
         report(88, "Checking a private upload without YouTube access")
-        plan = upload_yt.build_upload_plan(database, vid, output_dir=output, privacy="private")
+        plan = team.delegate("publisher", vid, "Validate private upload locally without YouTube",
+                             upload_yt.build_upload_plan, database, vid, output_dir=output, privacy="private")
         report(92, "Exporting up to three captioned Shorts")
         edits = recover(lambda: team.delegate("shorts", vid, "Export local Shorts", shorts.preview,
                                               folder, folder/"shorts", script, 3),
                         lambda message: report(92, message), vid)
+        outcome["decision"] = f"Local rehearsal #{vid}, {len(edits)} Shorts. No upload or schedule."
         report(100, f"{plan.video_path} and {len(edits)} Shorts. No upload or schedule.")
         return plan
 

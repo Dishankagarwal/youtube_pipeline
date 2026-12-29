@@ -7,7 +7,15 @@ from pydantic import BaseModel, Field
 from . import team
 
 
+class Beat(BaseModel):
+    cue: str
+    shot: Literal["footage", "screen", "phone", "compare", "transfer", "payment",
+                  "chip", "camera", "printer", "servers", "receipt", "handset", "illustration", "wafer"]
+    subject: str
+
+
 class Direction(BaseModel):
+    beats: list[Beat] = Field(default_factory=list)
     layout: Literal["left", "right", "center"]
     zoom: Literal["in", "out"]
     transition: str = Field(min_length=1, max_length=180)
@@ -38,6 +46,18 @@ INSTRUCTIONS = (
     "For each scene supply direction with layout (left/right/center for the text), "
     "zoom (in/out), transition (a short specific visual bridge to the next shot), "
     "and sound (a short narration or ambience cue). Do not request copyrighted music. "
+    "In direction.beats plan 4-7 ordered cuts per scene. Use cue = exact first 3-5 "
+    "spoken words at the cut, subject = specific 3-6 word filmable subject and action "
+    "for stock search, shot = the matching supported shot. Open on the problem in motion. "
+    "Cut on changes of meaning. Follow an action from a wide location to a tactile "
+    "detail, reveal how it works, then show its consequence. Prefer two different "
+    "footage beats in each scene. Use illustration for an imagined setting, never "
+    "as evidence. Use screen only for a full phone storage alert, phone for a full "
+    "storage bar, handset for the back of a smartphone, receipt for a bill, "
+    "transfer for freeing storage, compare for contrasting capacities, "
+    "chip for an exploded processor, payment for a purchase, camera for a lens, "
+    "printer for printing, servers for cloud infrastructure. Only use relevant shots. "
+    "No repeated icons, logo montages, slide decks, invented screen text or numbers. "
 )
 
 
@@ -84,7 +104,7 @@ def plan(script, wpm=165, vid=None):
             notes.append(f"Scene {scene['scene_id']} repeats the preceding visual brief.")
         shots.append(Shot(
             scene_id=scene["scene_id"], start=start, seconds=seconds, purpose=purpose,
-            visual=visual, layout=layout, zoom=cues.get("zoom", "out" if i % 2 else "in"),
+            visual=visual, beats=cues.get("beats", []), layout=layout, zoom=cues.get("zoom", "out" if i % 2 else "in"),
             transition=("Hold the final takeaway" if last else cues.get("transition")
                         or ("Cut to " + next_text if next_text else "Continue into the next scene")),
             sound=cues.get("sound") or ("Pause before the comparison" if kind == "custom_chart"

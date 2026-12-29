@@ -1,5 +1,24 @@
 # Project context and development log
 
+## Agent handoffs
+
+Keep one dashboard brief per role in `team.BRIEFS`. Send only the relevant
+briefs to existing model calls. Review ranges, units, attribution and forecasts
+against primary excerpts. Never add regional claims to force market relevance.
+Remove unsupported chart data before assigning IDs. Require fresh evidence
+review for any corrected claims. Use physical settings for illustrated inserts
+and verify actual shot lists in the quality report. A held rehearsal remains
+unpublished. The publisher only validates a private upload plan in that mode.
+
+## Motion editing
+
+`director.Direction.beats` are optional spoken cues from the script request.
+`montage.py` schedules them after narration timing and before either renderer.
+`stage.py` and `stage.glsl` render original local 3D inserts. Keep the shader
+in package data. Edited scenes play once without a second zoom or title overlay.
+Use `motion-preview` for offline checks. Keep generated illustrations opt-in,
+preserve stock licenses and retain source and chart verification.
+
 ## StoryFoundry 2.0 phases 10–12
 
 Supervised runs in weekly.py use automation.py for grouped independent

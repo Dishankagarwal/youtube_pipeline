@@ -484,7 +484,8 @@ def _score_batch(
             "or global view counts. Give generic summaries, unsupported hype and local-only "
             "stories outside these markets at most 4. "
         )
-    prompt = rubric + (
+    from . import team
+    prompt = team.brief("trends", "audience") + rubric + (
         "Score each candidate for its likely appeal to English-speaking viewers "
         "in the target markets. Score topical relevance and "
         "explanatory potential from 1 (weak) to 10 (strong); do not infer RPM or "

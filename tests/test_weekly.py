@@ -102,6 +102,16 @@ def test_shorts_schedule_once_and_verify_parent(batch, tmp_path, monkeypatch, lo
     assert weekly.overview(database)[0]["shorts"][0]["youtube_id"]=="one"
 
 
+def test_every_specialist_has_a_visible_brief(batch):
+    database, _, _ = batch
+    team = weekly.team
+    assert team.BRIEFS.keys() == team.ROLES.keys()
+    assert len(team.ROLES.keys() - {"manager"}) == 16
+    for member in team.overview(database)["roster"]:
+        assert member["brief"] == team.brief(member["role"]).strip()
+    assert team.BRIEFS["publisher"] not in team.brief("writer", "visual")
+
+
 def test_local_export_never_schedules(batch,tmp_path,monkeypatch):
     from yt_tier1_engine import shorts
     database,service,_=batch
@@ -109,6 +119,9 @@ def test_local_export_never_schedules(batch,tmp_path,monkeypatch):
     monkeypatch.setenv("TTS_PROVIDER","kokoro")
     monkeypatch.setattr(shorts,"preview",MagicMock(return_value=[]))
     assert weekly.local_test(database,None,tmp_path,vid,MagicMock())
+    history = weekly.team.overview(database)["history"]
+    assert any(job["role"] == "publisher" and job["status"] == "completed" for job in history)
+    assert any(job["role"] == "manager" and "No upload" in job["decision"] for job in history)
     assert db.get_upload_record(database,vid)["status"]=="QA_APPROVED"
     assert all(row["video_id"] is None for row in weekly.overview(database))
     weekly.upload_yt.upload_video.assert_not_called()

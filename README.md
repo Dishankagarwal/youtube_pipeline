@@ -4,6 +4,39 @@ A semi-automated workflow for producing researched, original long-form technolog
 and corporate case-study videos. Manual production retains both human review gates.
 Weekly production is an explicit opt-in to automated checks and public scheduling.
 
+## Motion editing
+
+New drafts ask Gemini for an ordered list of shots as part of the existing writing
+request. Each shot includes a few words from the narration and a concrete subject.
+The editor estimates cut times from word position and measured audio duration.
+It combines licensed assets, original local 3D product animation and reviewed
+evidence. Charts keep their original data. Both rendering engines play an edited
+sequence once. Cached edits and their shot lists live in `visuals/edit_<scene>.mp4`
+and the corresponding JSON file. If no shot fits or the GPU is unavailable,
+production can still use evidence artwork. Set `STORYFOUNDRY_MOTION=0` to opt out.
+
+For an offline sample using a saved script and MP3, run
+
+```powershell
+.\.venv\Scripts\python.exe -m yt_tier1_engine motion-preview --video-id 20 --scene-id 1
+```
+
+This writes to `data/motion-preview/20/` and leaves the run and database untouched.
+It uses local media only. The 3D stage needs OpenGL 3.3 and ModernGL. Reinstall
+the project with `python -m pip install -e .` if upgrading an older environment.
+
+Optional settings in your local `.env`
+
+- `PEXELS_API_KEY` and/or `PIXABAY_API_KEY` enable licensed video search.
+  Wikimedia Commons is the keyless fallback. Each scene permits up to two
+  additional footage searches beyond its original asset.
+- For labeled AI stills, use a Cloudflare **Workers Free** account. Set
+  `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_TOKEN` and `STORYFOUNDRY_FLUX=1`.
+  This sends a short subject description for at most one illustration request
+  per scene per run to FLUX.1 Schnell. Images are cached locally. The switch
+  defaults off. The app cannot verify your billing plan. Paid accounts may
+  incur charges, so keep it off there. No Gemini video generation is enabled.
+
 ## Saturday production
 
 Start the local dashboard with `python -m yt_tier1_engine dashboard`. In Discover,
@@ -48,10 +81,23 @@ Existing usage limits, approval checks and upload guards remain active.
 Open a script or video and expand **Creative director**. New script packages
 include estimated scene timing, shot briefs, camera and layout choices, sound
 and transition notes, and up to three Shorts candidates with distinct evidence.
-FFmpeg uses planned zoom direction. Remotion also uses layout. Sound and cut
-notes are editorial guidance. No Shorts are exported or published by this step.
+Edited shots use the narration clock in both renderers. Legacy fallback artwork
+can still use zoom and layout. Sound and transition notes are guidance.
+No Shorts are exported or published by this step.
 Older scripts get a read-only preview. The team history starts with the first
 weekly run after this upgrade.
+
+The Production team dashboard shows the manager and 16 specialists. Each has a
+brief in `team.BRIEFS`. The scoring, research, packaging, writing and review
+requests include the relevant briefs. Local roles run deterministic operations.
+The manager records assignments, validation fields, decisions and handoffs.
+During rehearsal the publisher only builds a private upload plan. Discovery,
+live analytics, scheduling and remote backup remain outside a single-story test.
+
+For QA, open `data/runs/<id>/visual_quality.json` and look under `shots`.
+Counts reflect timeline appearances, including returns to the same asset.
+Review sampled imagery for text artifacts and relevance. Passing technical
+checks does not establish factual accuracy or the quality of generated art.
 
 ### Automatic recovery and a local rehearsal
 
@@ -69,6 +115,13 @@ Choose a discovered, researched or unfinished local story outside the weekly que
   up to two more attempts. During direct-source research the manager may
   follow up to three relevant HTTPS articles on the same publisher's site.
   They do not count as independent sources.
+- Check **Settings → Gemini usage → Today's requests by video, task and model**
+  for failure categories and average request duration. Older failures have
+  no recorded cause. Counts represent API attempts, so a successful reply
+  can still fail the editorial checks. During supervised production, Search
+  and ordinary generation have independent ten-minute cooldowns. When all
+  Search models are cooling down, the researcher reads the source directly.
+  If all text models are cooling down, only the first due to recover is tried.
 - Review covers packaging and up to six items per batch. Failed claims can
   trigger up to three repair rounds. Revised copy must pass the evidence
   checks again. Incomplete or unsupported stories cannot auto-publish.

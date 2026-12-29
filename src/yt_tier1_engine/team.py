@@ -3,6 +3,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pydantic import ValidationError
 
 from . import db
 from .job_control import Stopped
@@ -18,7 +19,7 @@ ROLES = {
     "writer": ("Scriptwriter", "Creative", "Gemini", "1.0"),
     "evidence": ("Fact checker", "Research", "Gemini + local", "1.1"),
     "director": ("Creative director", "Creative", "Gemini + local", "1.0"),
-    "visual": ("Visual designer", "Creative", "Local + assets", "1.0"),
+    "visual": ("Visual designer", "Creative", "Local 3D + assets + optional FLUX", "1.1"),
     "sound": ("Sound director", "Creative", "Narration", "1.1"),
     "thumbnail": ("Thumbnail designer", "Creative", "Local", "1.0"),
     "shorts": ("Shorts planner", "Creative", "Local", "1.0"),
@@ -28,6 +29,32 @@ ROLES = {
     "publisher": ("Publisher", "Operations", "YouTube", "1.0"),
     "storage": ("Storage manager", "Operations", "Local + GitHub", "1.0"),
 }
+BRIEFS = {
+    "manager": "Resume verified work. Respect budgets and both gates. Keep rehearsals local.",
+    "performance": "Compare retention and US, GB, CA and AU audience share. Treat sparse results as uncertain.",
+    "trends": "Prefer fresh, sourced stories with a visible mechanism and a real decision.",
+    "audience": "Identify who in the target markets faces that decision. Never infer a regional impact from a global estimate.",
+    "research": "Distinguish estimates from measurements. Capture dates, denominators and limitations. Look for a concrete process the viewer can see.",
+    "writer": "Open on a consequence within 15 seconds. Connect each question to a sourced payoff. Preserve ranges, roles and uncertainty. Never invent local effects to target a country. Aim for 10–12 spoken minutes without padding.",
+    "evidence": "Check the scope, dates and units of each comparison. Treat artwork and reenactments as illustrations, never evidence.",
+    "director": "Match cuts to exact narration cues. Show a cause followed by its effect. Vary settings across the story. Avoid returning to the same device, server rack or visual metaphor in every scene.",
+    "visual": "Prefer licensed footage and relevant 3D action. Plan one distinct illustration beat per suitable non-chart scene with a tangible subject and setting. Never invent evidence.",
+    "sound": "Write short, natural spoken sentences. Leave room for pauses. Use measured narration as the edit clock.",
+    "thumbnail": "Use one recognizable subject and a short readable overlay. Never show internal directions or imply an unsupported outcome.",
+    "shorts": "Choose distinct cited moments with a standalone payoff. Keep captions aligned with the master.",
+    "production": "Play each edited sequence once. Preserve source context and verified charts. Report missing shots.",
+    "judge": "Check evidence coverage, timing, blank or frozen frames, visual variety and readable thumbnails before release.",
+    "seo": "Make a specific promise the opening delivers. Keep claims qualified and descriptions consistent with the sources.",
+    "publisher": "Verify metadata, disclosure, captions, thumbnail and destination. Never publish from a rehearsal.",
+    "storage": "Preserve masters, source credits and shot lists. Only clean verified disposable files after successful delivery.",
+}
+
+
+def brief(*roles):
+    """Share only the relevant editorial guidance with each model call."""
+    return " ".join(BRIEFS[role] for role in roles) + " "
+
+
 _current = ContextVar("production_manager", default=None)
 _cooldowns = ContextVar("provider_cooldowns", default=None)
 
@@ -41,6 +68,23 @@ def available_first(models):
     return tuple(sorted(models, key=lambda model: delays.get(model, 0) > now))
 
 
+def ready_models(models, *, search=False):
+    """Keep Search quota independent of text generation within this production."""
+    delays = _cooldowns.get()
+    if not delays:
+        return models
+    now = time.monotonic()
+    def until(model):
+        return delays.get(("search", model) if search else model, 0)
+    ordered = models if search else available_first(models)
+    ready = tuple(model for model in ordered if until(model) <= now)
+    if ready:
+        return ready
+    # Research can continue from the source. For text, probe just the first
+    # model due to recover instead of repeating the entire unavailable chain.
+    return () if search else (min(models, key=until),)
+
+
 def record_availability(model, available):
     delays = _cooldowns.get()
     if delays is not None:
@@ -48,6 +92,20 @@ def record_availability(model, available):
             delays.pop(model, None)
         else:
             delays[model] = time.monotonic()+600
+
+
+def failure_summary(error):
+    """Report schema fields without logging model output or unknown JSON keys."""
+    if not isinstance(error, ValidationError):
+        return type(error).__name__
+    fields = []
+    for issue in error.errors(include_input=False, include_context=False, include_url=False)[:3]:
+        if issue["type"] == "extra_forbidden":
+            fields.append("unexpected field")
+            continue
+        path = ".".join(str(part) for part in issue["loc"])
+        fields.append(f"{path or 'response'} ({issue['type']})")
+    return "ValidationError " + ", ".join(fields)
 
 
 def supervised():
@@ -95,7 +153,7 @@ def assignment(role, vid, task):
         raise
     except Exception as exc:
         # Provider exceptions can contain request URLs or credentials.
-        outcome.update(status="failed", decision=type(exc).__name__)
+        outcome.update(status="failed", decision=failure_summary(exc))
         raise
     finally:
         with db._connect(database) as con:
@@ -174,7 +232,7 @@ def overview(database):
             version = strategy["version"]
         latest = next((r for r in history if r["role"] == role and r["batch"] == batch), None)
         roster.append(dict(role=role, name=name, group=group, engine=engine, version=version,
-                           latest=latest, totals=totals.get(role, {})))
+                           brief=BRIEFS[role], latest=latest, totals=totals.get(role, {})))
     usage = usage_summary(database)
     return {"roster": roster, "history": history[:60],
             "experiment": experiments.summary(strategy["version"],json.loads(strategy["evidence"]))

@@ -10,9 +10,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "feedparser>=6.0",
+    "httpx>=0.27",
     "google-genai>=1.0",
     "lxml>=5.0",
     "matplotlib>=3.8",
+    "moderngl>=5.10",
     "Pillow>=10.0",
     "pydantic>=2.7",
     "python-dotenv>=1.0",
@@ -33,4 +35,4 @@ yt-tier1 = "yt_tier1_engine.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-yt_tier1_engine = ["dashboard_static/*"]
+yt_tier1_engine = ["dashboard_static/*", "*.glsl"]

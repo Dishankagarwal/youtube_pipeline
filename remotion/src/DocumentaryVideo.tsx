@@ -20,6 +20,7 @@ type ChartSpec = {
   points: ChartPoint[];
 };
 type TimedScene = {
+  edited?: boolean;
   sceneId: number;
   sceneType: "hook" | "broll" | "chart" | "callout";
   visualType: string;
@@ -85,6 +86,11 @@ const SceneLayer: React.FC<{
     : 1 + (1 - beatProgress) * zoomRange;
   const drift = (beatProgress - 0.5) * 48 * (zoomIn ? 1 : -1);
 
+  if (scene.edited && scene.assetPath) {
+    return <AbsoluteFill>
+      <Video src={assetUrl(scene.assetPath)} muted style={{width: "100%", height: "100%", objectFit: "cover"}} />
+    </AbsoluteFill>;
+  }
   if (scene.cutawayPath) {
     return (
       <AbsoluteFill style={{opacity, overflow: "hidden", background: COLORS.background}}>

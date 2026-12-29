@@ -120,6 +120,18 @@ def _numbers(text: str) -> set[str]:
             for value, unit in re.findall(r"(?<!\w)(-?\d+(?:\.\d+)?)(%|pp)?", text)}
 
 
+def chart_values_present(chart, excerpts):
+    """Reject invented numeric points early. Full contextual review is still required."""
+    for point in chart["points"]:
+        urls = {_canonical_url(url) for url in [point["source_url"], *point.get("supporting_source_urls", [])]}
+        number = format(Decimal(str(point["value"])).normalize(), "f")
+        if not any(_canonical_url(source["url"]) in urls and
+                   {number, number+"%", number+"pp"} & _numbers(source["text"])
+                   for source in excerpts):
+            return False
+    return True
+
+
 def check_review(response: ReviewResponse, items: list[dict], facts: dict,
                  excerpts: list[dict], model: str) -> EditorialReview:
     by_id = {finding.scene_id: finding for finding in response.findings}

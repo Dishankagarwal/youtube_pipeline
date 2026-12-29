@@ -417,10 +417,11 @@ def _video_detail(state: DashboardState, video_id: int) -> dict[str, Any] | None
     thumbnails = []
     fallback_scenes = []
     if script and video_path:
+        from .studio import used_fallback
         fallback_scenes = [
             scene["scene_id"] for scene in script.get("scenes", [])
             if scene.get("visual_type") == "stock_video" and isinstance(scene.get("scene_id"), int)
-            and (video_path.parent / "visuals" / f"scene_{scene['scene_id']}_fallback.png").is_file()
+            and used_fallback(video_path.parent, scene["scene_id"])
         ]
     if video.status in {"RENDERED", "QA_APPROVED"}:
         for index in (1, 2, 3):

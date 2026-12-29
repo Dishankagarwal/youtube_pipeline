@@ -26,6 +26,10 @@ MAX_RATE_LIMIT_RETRIES = 3
 MAX_UNAVAILABLE_RETRIES = 1
 
 
+class SearchUnavailable(RuntimeError):
+    """No Search endpoint is available. Use the direct-source pipeline."""
+
+
 def gemini_client(api_key: str) -> genai.Client:
     # Only this module should retry, so each attempt gets a quota reservation.
     return genai.Client(api_key=api_key, http_options={
@@ -97,9 +101,14 @@ def generate_content_with_fallback(
 ) -> tuple[Any, str]:
     logger = logging.getLogger(__name__)
     from . import team
-    if not single_attempt and not getattr(config, "tools", None):
-        model_chain = team.available_first(model_chain)
+    search = task == "grounded research" and bool(getattr(config, "tools", None))
+    multiple = len(model_chain) > 1
+    if not single_attempt or multiple:
+        model_chain = team.ready_models(model_chain, search=search)
+        if search and not model_chain:
+            raise SearchUnavailable("Search is cooling down after previous failures.")
     for model_index, model in enumerate(model_chain):
+        endpoint = ("search", model) if search else model
         for retry_index in range(MAX_RATE_LIMIT_RETRIES + 1):
             checkpoint(model=model, task=task, model_number=model_index + 1,
                        model_count=1 if single_attempt else len(model_chain),
@@ -111,11 +120,13 @@ def generate_content_with_fallback(
                 ) as result:
                     response = _bounded_request(client, model, contents, config)
                     result["response"] = response
-                team.record_availability(model, True)
+                team.record_availability(endpoint, True)
                 return response, model
             except (TimeoutError, TimeoutException) as error:
-                team.record_availability(model, False)
+                team.record_availability(endpoint, False)
                 if single_attempt or model_index + 1 == len(model_chain):
+                    if search:
+                        raise SearchUnavailable("Search timed out.") from error
                     raise RuntimeError(
                         f"Gemini timed out during {task} on {model}. Resume to retry saved work."
                     ) from error
@@ -123,27 +134,28 @@ def generate_content_with_fallback(
                 break
             except genai.errors.APIError as error:
                 if error.code in (408, 504) or error.status == "DEADLINE_EXCEEDED":
-                    team.record_availability(model, False)
+                    team.record_availability(endpoint, False)
                     if not single_attempt and model_index + 1 < len(model_chain):
                         break
+                    if search:
+                        raise SearchUnavailable("Search timed out.") from error
                     raise RuntimeError(f"Gemini timed out during {task}. Resume to retry.") from error
-                if single_attempt:
-                    raise
                 quota_error = error.code == 429 or error.status == "RESOURCE_EXHAUSTED"
-                unavailable_error = error.code == 503 or error.status == "UNAVAILABLE"
+                unavailable_error = error.code in (500, 502, 503) or error.status == "UNAVAILABLE"
                 if not quota_error and not unavailable_error:
+                    raise
+                team.record_availability(endpoint, False)
+                if single_attempt:
                     raise
                 retry_limit = (
                     MAX_RATE_LIMIT_RETRIES if quota_error else MAX_UNAVAILABLE_RETRIES
                 )
-                if team.supervised() and len(model_chain) > 1:
-                    retry_limit = 0
-                    if not getattr(config, "tools", None):
-                        team.record_availability(model, False)
                 # Don't spend four identical requests per model on a shared
                 # Search quota. A single configured model still gets a retry.
-                if quota_error and config.tools and task == "grounded research":
+                if quota_error and search:
                     retry_limit = 0 if len(model_chain) > 1 else 1
+                if team.supervised() and multiple:
+                    retry_limit = 0
                 if retry_index < retry_limit:
                     delay = 2**retry_index
                     logger.warning(
@@ -169,6 +181,8 @@ def generate_content_with_fallback(
                         next_model,
                     )
                     break
+                if search and error.code in (500, 502):
+                    raise SearchUnavailable("Search service unavailable.") from error
                 raise
             finally:
                 checkpoint(waiting=True, clear_request=True)
