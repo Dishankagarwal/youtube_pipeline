@@ -238,7 +238,7 @@ def _kokoro_audio(narration: str, output_path: Path) -> None:
             str(output_path),
         ]
         try:
-            subprocess.run(command, check=True, capture_output=True, text=True)
+            subprocess.run(command, check=True, capture_output=True, text=True, timeout=120)
         except FileNotFoundError as error:
             raise RuntimeError(
                 "Kokoro requires FFmpeg with libmp3lame to encode scene MP3 files."

@@ -4,6 +4,39 @@ A semi-automated workflow for producing researched, original long-form technolog
 and corporate case-study videos. Manual production retains both human review gates.
 Weekly production is an explicit opt-in to automated checks and public scheduling.
 
+## Motion editing
+
+New drafts ask Gemini for an ordered list of shots as part of the existing writing
+request. Each shot includes a few words from the narration and a concrete subject.
+The editor estimates cut times from word position and measured audio duration.
+It combines licensed assets, original local 3D product animation and reviewed
+evidence. Charts keep their original data. Both rendering engines play an edited
+sequence once. Cached edits and their shot lists live in `visuals/edit_<scene>.mp4`
+and the corresponding JSON file. If no shot fits or the GPU is unavailable,
+production can still use evidence artwork. Set `STORYFOUNDRY_MOTION=0` to opt out.
+
+For an offline sample using a saved script and MP3, run
+
+```powershell
+.\.venv\Scripts\python.exe -m yt_tier1_engine motion-preview --video-id 20 --scene-id 1
+```
+
+This writes to `data/motion-preview/20/` and leaves the run and database untouched.
+It uses local media only. The 3D stage needs OpenGL 3.3 and ModernGL. Reinstall
+the project with `python -m pip install -e .` if upgrading an older environment.
+
+Optional settings in your local `.env`
+
+- `PEXELS_API_KEY` and/or `PIXABAY_API_KEY` enable licensed video search.
+  Wikimedia Commons is the keyless fallback. Each scene permits up to two
+  additional footage searches beyond its original asset.
+- For labeled AI stills, use a Cloudflare **Workers Free** account. Set
+  `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_TOKEN` and `STORYFOUNDRY_FLUX=1`.
+  This sends a short subject description for at most one illustration request
+  per scene per run to FLUX.1 Schnell. Images are cached locally. The switch
+  defaults off. The app cannot verify your billing plan. Paid accounts may
+  incur charges, so keep it off there. No Gemini video generation is enabled.
+
 ## Saturday production
 
 Start the local dashboard with `python -m yt_tier1_engine dashboard`. In Discover,
@@ -30,6 +63,130 @@ processing. Three review holds end a run. If an upload is unconfirmed, inspect
 Studio manually before taking further action. An uncertain upload stays blocked
 to prevent duplicates. The SQLite schedule records the last confirmed state and
 does not track subsequent manual edits in Studio.
+
+### Production team and creative direction
+
+Open Discover → **Production team** for the weekly roster, Gemini request count,
+recent assignments, decisions, versions, and cumulative outcomes. The SQLite
+`agent_work` table stores job history and timings. The interface shows the latest
+60 entries. A task's completion measures execution, not factual quality or viewer
+response. The manager is a local coordinator. Roles share existing Gemini calls,
+local tools and authorized services. No new credentials are required.
+
+The manager checks evidence coverage and originality, routes targeted corrections
+through the existing reviewer, and holds unsupported scripts. Two Gate 1 holds
+in the last five other decisions add more conservative drafting guidance.
+Existing usage limits, approval checks and upload guards remain active.
+
+Open a script or video and expand **Creative director**. New script packages
+include estimated scene timing, shot briefs, camera and layout choices, sound
+and transition notes, and up to three Shorts candidates with distinct evidence.
+Edited shots use the narration clock in both renderers. Legacy fallback artwork
+can still use zoom and layout. Sound and transition notes are guidance.
+No Shorts are exported or published by this step.
+Older scripts get a read-only preview. The team history starts with the first
+weekly run after this upgrade.
+
+The Production team dashboard shows the manager and 16 specialists. Each has a
+brief in `team.BRIEFS`. The scoring, research, packaging, writing and review
+requests include the relevant briefs. Local roles run deterministic operations.
+The manager records assignments, validation fields, decisions and handoffs.
+During rehearsal the publisher only builds a private upload plan. Discovery,
+live analytics, scheduling and remote backup remain outside a single-story test.
+
+For QA, open `data/runs/<id>/visual_quality.json` and look under `shots`.
+Counts reflect timeline appearances, including returns to the same asset.
+Review sampled imagery for text artifacts and relevance. Passing technical
+checks does not establish factual accuracy or the quality of generated art.
+
+### Automatic recovery and a local rehearsal
+
+The weekly manager and the local rehearsal use `documentary.automation` in
+`config/niche_config.yaml`. The rehearsal uses your existing API budget,
+updates the selected local video's state and can approve both gates. It
+does not reserve a release slot, publish, back up remotely or run cleanup.
+Choose a discovered, researched or unfinished local story outside the weekly queue.
+
+```powershell
+.\.venv\Scripts\python.exe -m yt_tier1_engine test-production --video-id 21
+```
+
+- Discovery scores 12 candidates per batch. Missing or duplicated IDs get
+  up to two more attempts. During direct-source research the manager may
+  follow up to three relevant HTTPS articles on the same publisher's site.
+  They do not count as independent sources.
+- Check **Settings → Gemini usage → Today's requests by video, task and model**
+  for failure categories and average request duration. Older failures have
+  no recorded cause. Counts represent API attempts, so a successful reply
+  can still fail the editorial checks. During supervised production, Search
+  and ordinary generation have independent ten-minute cooldowns. When all
+  Search models are cooling down, the researcher reads the source directly.
+  If all text models are cooling down, only the first due to recover is tried.
+- Review covers packaging and up to six items per batch. Failed claims can
+  trigger up to three repair rounds. Revised copy must pass the evidence
+  checks again. Incomplete or unsupported stories cannot auto-publish.
+- Weekly planning uses `kokoro_words_per_minute` as an initial estimate.
+  The manager measures actual local narration after evidence checks, then
+  tries an insert-only expansion for a short script if the evidence allows.
+  It checks the added material and measures again. The 10–12 minute range
+  stays advisory. Watch for a duration warning on the team panel.
+- While the worker remains open, transient production failures retry after
+  30 and 120 seconds. A positive local daily cap can wait for local midnight
+  if the slot is still viable. Provider quota resets are unpredictable.
+  A stopped worker needs an explicit resume. Check YouTube Studio after an
+  uncertain upload. The manager never automatically repeats that insert.
+- Kokoro measurement has a five-minute inactivity limit. Individual media
+  commands have deadlines. Valid FFmpeg segments are reused when inputs
+  match. The visual checks compare chart values against the dossier, replace
+  exact stock duplicates and score thumbnail contrast and title overlap.
+  These checks cannot determine whether every visual is editorially appropriate.
+
+### StoryFoundry studio and Shorts
+
+Preview a finished local video without uploading or using AI credits.
+
+```powershell
+python -m yt_tier1_engine studio-preview --video-id 8 --count 3
+```
+
+Use an ID with a saved script, final MP4 and matching SRT. The default output
+is `data/studio-preview/8/`. It includes channel artwork, sample cutaways,
+three thumbnails, checks on the original master and captioned vertical edits.
+Channel artwork stays local. Weekly production samples frames every three
+seconds and checks for blank frames, prolonged freezes, excessive fallback
+artwork and low thumbnail contrast. See `visual_quality.json` in the run folder.
+These checks cannot judge factual accuracy or predict click-through rates.
+
+In Discover, **Additional public Shorts** defaults to Off. Choose up to two
+or three per upcoming documentary before starting the weekly job. This also
+applies to upcoming stories already scheduled for that week. The first edit
+plan is kept on retry. Each Short uses 15–59 seconds of the finished story
+and releases 4, 21 or 27 hours after the parent. Fewer may qualify. An
+uncertain insert stops retries for that story. Check YouTube Studio before
+any manual recovery. A failed edit does not block the documentary backup.
+
+Live analytics refresh checks up to 60 scheduled edits. Ranking can favor
+question scenes when at least five stories have comparable pairs, each clip
+has 100 views including 50 from the US, GB, CA or AU, the median retention
+gap reaches eight percentage points and at least 80% of pairs agree. The
+reverse signal restores standard ranking. This is observational evidence.
+It never changes the approval gates, source material or publishing permissions.
+
+### Controlling weekly production
+
+The weekly panel shows elapsed time, the current step, and the active Gemini
+model and attempt. Each Gemini attempt has a three-minute deadline. A timeout
+advances to the next configured model if the task allows fallback. Single-attempt
+reviews and optional expansion keep their request limits. A request already
+sent to Google may consume quota even if its result is discarded.
+
+**Pause** waits for a safe boundary. **Resume** continues in the same session.
+**Stop production** ends the batch without shutting down the dashboard.
+A render operation or private upload already in progress can finish first.
+Existing YouTube schedules remain active. Opening the dashboard never starts
+production. Use **Resume & schedule** to continue the current week's saved slots
+after a stop or restart. The worker reuses matching checkpoints automatically
+and blocks unconfirmed uploads for inspection in YouTube Studio.
 
 ### Automatic maintenance
 
@@ -189,7 +346,15 @@ python -m yt_tier1_engine draft --video-id 1 --allow-uncorroborated
 
 `draft` requires a saved `RESEARCHED` dossier and `GEMINI_API_KEY`. It runs a
 packaging pass first (three title options, three thumbnail concepts, and a
-75–90-word hook), then a body pass targeting 1,300–1,600 words. Word count is
+75–90-word hook), then a four-act documentary targeting 10–12 minutes.
+The default estimate of 165 spoken words per minute gives a target of
+1,650–1,980 words. Adjust `documentary.words_per_minute` in
+`config/niche_config.yaml` if narration speed changes. Actual runtime varies.
+Short drafts can use one optional Gemini call before review to insert sourced
+scenes while preserving the opening and ending. This requires a reviewer, source
+excerpts, at least four distinct non-chart facts, room within 24 scenes and
+budget for review. Set `documentary.expand_short_drafts` to false to skip it.
+An unavailable or invalid expansion leaves the original draft intact. Word count is
 informational and shown during Gate 1 review; any non-empty narration can be
 approved by a human if its script checks pass. Scene claim
 references and source URLs are derived from the dossier; chart specifications

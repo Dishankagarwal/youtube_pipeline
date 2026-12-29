@@ -122,6 +122,18 @@ def _build_parser() -> argparse.ArgumentParser:
     analytics.add_argument("--refresh", action="store_true", help="Also refresh dashboard counts and traffic sources")
     analytics.add_argument("--output", type=Path, default=Path("data/weekly_feedback.md"))
     analytics.add_argument("--dry-run", action="store_true", help="Use offline sample metrics")
+    test = commands.add_parser("test-production", help="Run automatic gates and local exports without uploading")
+    test.add_argument("--video-id", required=True, type=int)
+    test.add_argument("--config", type=Path, default=Path("config/niche_config.yaml"))
+    test.add_argument("--output-dir", type=Path, default=Path("data/runs"))
+    preview = commands.add_parser("studio-preview", help="Create local branding, artwork and vertical edits")
+    preview.add_argument("--video-id", required=True, type=int)
+    preview.add_argument("--count", type=int, choices=(2,3), default=2)
+    preview.add_argument("--output-dir", type=Path, default=Path("data/runs"))
+    motion = commands.add_parser("motion-preview", help="Edit a saved scene offline using cached narration")
+    motion.add_argument("--video-id", type=int, required=True)
+    motion.add_argument("--scene-id", type=int, default=1)
+    motion.add_argument("--output-dir", type=Path, default=Path("data/runs"))
     return parser
 
 
@@ -133,12 +145,40 @@ def main(argv: list[str] | None = None) -> int:
     _load_environment()
     args = _build_parser().parse_args(argv)
     try:
+        if args.command == "motion-preview":
+            from .montage import preview
+            print(preview(args.output_dir / str(args.video_id), args.scene_id))
+            return 0
         if args.command == "youtube-connect":
             from yt_tier1_engine.upload_yt import connect_youtube
 
             print(f"Authorized YouTube channel: {connect_youtube()}")
             return 0
         initialize_database(args.database)
+        if args.command == "test-production":
+            from . import weekly
+            plan = weekly.local_test(args.database, args.config, args.output_dir, args.video_id,
+                                     lambda p, m: print(f"{round(p)}% {m}", flush=True))
+            if plan is None:
+                print("Held for review. Check Production team in the dashboard.")
+                return 1
+            return 0
+        if args.command == "studio-preview":
+            from . import director, shorts, studio, visuals
+            source = args.output_dir / str(args.video_id)
+            destination = source.parent.parent / "studio-preview" / str(args.video_id)
+            story = ScriptArtifact.model_validate_json((source/"script.json").read_text(encoding="utf8"))
+            story.creative_plan = story.creative_plan or director.plan(story.model_dump())
+            studio.brand(destination / "brand")
+            visuals.generate_thumbnails(script=story, output_dir=destination)
+            for index, scene in enumerate(story.scenes):
+                studio.cutaway(scene, story.selected_title, index, len(story.scenes)).save(
+                    destination / f"scene_{scene.scene_id}.png")
+            audit = studio.quality(destination, story, source/"final.mp4")
+            print("Visual checks", audit["issues"] or "passed", "Thumbnail", audit["choice"])
+            edits = shorts.preview(source, destination/"shorts", story, args.count)
+            print(f"Saved {len(edits)} vertical edits and branding in {destination}")
+            return 0
 
         if args.command == "analytics":
             from yt_tier1_engine.analytics_loop import write_feedback

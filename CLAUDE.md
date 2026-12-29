@@ -1,5 +1,66 @@
 # Project context and development log
 
+## Agent handoffs
+
+Keep one dashboard brief per role in `team.BRIEFS`. Send only the relevant
+briefs to existing model calls. Review ranges, units, attribution and forecasts
+against primary excerpts. Never add regional claims to force market relevance.
+Remove unsupported chart data before assigning IDs. Require fresh evidence
+review for any corrected claims. Use physical settings for illustrated inserts
+and verify actual shot lists in the quality report. A held rehearsal remains
+unpublished. The publisher only validates a private upload plan in that mode.
+
+## Motion editing
+
+`director.Direction.beats` are optional spoken cues from the script request.
+`montage.py` schedules them after narration timing and before either renderer.
+`stage.py` and `stage.glsl` render original local 3D inserts. Keep the shader
+in package data. Edited scenes play once without a second zoom or title overlay.
+Use `motion-preview` for offline checks. Keep generated illustrations opt-in,
+preserve stock licenses and retain source and chart verification.
+
+## StoryFoundry 2.0 phases 10–12
+
+Supervised runs in weekly.py use automation.py for grouped independent
+review, bounded repairs and measured Kokoro duration. script_gen.py caches
+each review group separately. Preserve local validation of citations and
+the existing originality gate. Keep retry handling outside YouTube writes.
+Use test-production for local rehearsal on unscheduled stories. It advances
+local states through QA, exports Shorts and validates a private upload plan.
+The production worker must stay active for retries and quota waits.
+Historical notes below describe the earlier manual path.
+
+## StoryFoundry 2.0 phases 3–9
+
+studio.py creates local artwork and visual checks. weekly.py runs these before
+automated QA. shorts.py exports caption-aligned edits and schedules them only
+with explicit weekly opt-in. Preserve story_shorts reservations across retries.
+An uncertain upload or caption insert needs Studio review. experiments.py
+compares sibling clips during analytics refresh. Only Shorts ranking can
+change automatically. agent_versions stores the latest evidence and
+strategy_changes records each version change. Never weaken the review gates.
+
+## StoryFoundry 2.0 phase 2
+
+Weekly supervision lives in team.py. Context-local assignments persist into
+agent_work. Roles are versioned software responsibilities, with separate review
+and explicit gates. Never treat a completed assignment as an approval. Director
+metadata shares script generation, and director.py compiles the final shot plan
+after corrections. Existing videos get read-only director previews.
+
+## StoryFoundry 2.0 phase 1
+
+Weekly dashboard workers support cooperative pause, resume and stop. Keep
+checkpoints before external actions and outside upload bookkeeping. Gemini
+attempts have a 180-second deadline and discard late responses. Resume
+interrupted weekly slots only on explicit operator action.
+
+## Documentary length
+
+New scripts aim for 10–12 minutes at a configurable 165 wpm. The target is
+advisory. One optional insert-only pass precedes normal evidence review. The
+dashboard shows estimated narration time. No TTS speed or rendering changes.
+
 ## Weekly production
 
 The Discover panel now has a separate opt-in weekly action. It authorizes

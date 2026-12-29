@@ -1,9 +1,18 @@
 import unittest
 
-from yt_tier1_engine.review import ReviewResponse, check_review
+from yt_tier1_engine.review import ReviewResponse, check_review, chart_values_present
 
 
 class ReviewTests(unittest.TestCase):
+    def test_chart_points_need_the_actual_value_in_a_linked_source(self):
+        url = "https://source.test/ranges"
+        chart = {"points": [{"value": 5.35, "source_url": url}]}
+        sources = [{"url": url, "text": "The estimated share was 4.1–6.6%."},
+                   {"url": "https://elsewhere.test", "text": "The midpoint is 5.35%."}]
+        self.assertFalse(chart_values_present(chart, sources))
+        sources[0]["text"] = "The measured value was 5.35%."
+        self.assertTrue(chart_values_present(chart, sources))
+
     def setUp(self):
         self.sources = [
             {"url": "https://a.test/1", "text": "Accuracy rose by 13.8 percentage points in 2024."},

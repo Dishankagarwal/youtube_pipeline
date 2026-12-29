@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from . import analytics_loop, db, render
+from .job_control import Stopped
 
 
 def refresh_feedback(database, progress):
@@ -26,6 +27,8 @@ def refresh_feedback(database, progress):
         pass
     try:
         analytics_loop.write_feedback(database, report, days=28, refresh=True, progress=progress)
+    except Stopped:
+        raise
     except Exception:
         # A quota error or an unavailable Analytics API must not stop production.
         return "Analytics unavailable · using saved feedback" if report.is_file() else "Analytics unavailable · no feedback"
@@ -45,11 +48,23 @@ def _disposable(folder):
             path = folder / "segments" / name
             if _regular(path):
                 yield path
+                marker = path.with_suffix(".sha256")
+                if _regular(marker) and marker.stat().st_size == 64 and re.fullmatch(
+                        rb"[a-f0-9]{64}", marker.read_bytes()):
+                    yield marker
     staged = folder / "remotion_assets"
+    originals = folder / "visuals"
+    if originals.is_dir() and originals.resolve() == originals:
+        for path in originals.glob("edit_*.mp4"):
+            marker = path.with_suffix(".json")
+            if re.fullmatch(r"edit_[0-9]+\.mp4", path.name) and _regular(path) and _regular(marker):
+                info = json.loads(marker.read_text(encoding="utf8"))
+                if isinstance(info, dict) and re.fullmatch("[a-f0-9]{64}", str(info.get("key"))) and info.get("shots"):
+                    yield path
     if not staged.is_dir() or staged.resolve() != staged:
         return
     for path in staged.iterdir():
-        match = re.fullmatch(r"(audio|visual|cutaway)_[0-9]+\.(mp3|wav|mp4|png|jpg|jpeg|webp)", path.name)
+        match = re.fullmatch(r"(audio|visual|cutaway|edit)_[0-9]+\.(mp3|wav|mp4|png|jpg|jpeg|webp)", path.name)
         if not match or not _regular(path):
             continue
         originals = folder / ("audio" if match[1] == "audio" else "visuals")

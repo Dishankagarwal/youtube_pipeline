@@ -168,10 +168,30 @@
           <button id="weekly-start" class="button button-primary" type="button" disabled>Produce &amp; schedule</button>
         </div>
         <p class="panel-intro">This authorizes automatic script and video checks, private uploads and public release on StoryFoundry at the times below. General audience · Synthetic disclosure on. Keep the laptop awake until scheduled.</p>
+        <label class="weekly-note">Additional public Shorts per upcoming documentary
+          <select id="weekly-shorts">
+            <option value="0">Off</option><option value="2">Up to 2</option><option value="3">Up to 3</option>
+          </select>
+        </label>
+        <p class="weekly-note">When enabled, eligible excerpts publish 4, 21 and 27 hours after their documentary. Existing schedules stay in place.</p>
         <div id="weekly-slots"></div>
         <p class="weekly-note">Checks 28 days of YouTube performance before writing. After backup, clears temporary clips and duplicate media for verified uploads. Finished videos stay on this laptop.</p>
         <div id="weekly-progress" role="status"></div>
+        <div id="weekly-controls" class="job-actions" hidden>
+          <button id="weekly-pause" class="button button-secondary" type="button">Pause</button>
+          <button id="weekly-stop" class="button button-secondary" type="button">Stop production</button>
+        </div>
+        <p class="weekly-note" id="weekly-safety" hidden>Pausing and stopping take effect at a safe step. Uploads already in progress can finish. Existing YouTube schedules stay in place.</p>
       </section>
+      <details class="panel team-panel" id="team">
+        <summary>Production team <span id="team-summary">Roles, decisions and performance</span></summary>
+        <p class="panel-intro">Latest weekly run · Counts cover all recorded assignments. Reused steps may stay idle. A completed check can still lead to a hold.</p>
+        <div id="team-roster"></div>
+        <details class="team-log" open>
+          <summary>Recent decisions and activity</summary>
+          <div id="team-history"></div>
+        </details>
+      </details>
       <section id="metrics" class="metrics" aria-label="Your pipeline at a glance">
         <article class="metric-card metric-total">
           <span class="metric-icon" aria-hidden="true">▤</span>

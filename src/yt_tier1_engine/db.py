@@ -134,6 +134,11 @@ def initialize_database(database_path: str | Path) -> None:
                 tokens INTEGER, estimated_inr REAL
             )
         """)
+        usage_columns = {row["name"] for row in connection.execute("PRAGMA table_info(gemini_usage)")}
+        if "failure_kind" not in usage_columns:
+            connection.execute("ALTER TABLE gemini_usage ADD COLUMN failure_kind TEXT")
+        if "elapsed_ms" not in usage_columns:
+            connection.execute("ALTER TABLE gemini_usage ADD COLUMN elapsed_ms INTEGER")
         connection.execute("CREATE INDEX IF NOT EXISTS usage_day ON gemini_usage(day)")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS gemini_limits (
@@ -213,6 +218,35 @@ def initialize_database(database_path: str | Path) -> None:
                 excerpts_json TEXT NOT NULL
             )
         """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS agent_work (
+                id INTEGER PRIMARY KEY, batch TEXT NOT NULL, video_id INTEGER REFERENCES videos(id),
+                role TEXT NOT NULL, version TEXT NOT NULL, assignment TEXT NOT NULL,
+                status TEXT NOT NULL, decision TEXT NOT NULL DEFAULT '',
+                started_at TEXT NOT NULL, finished_at TEXT, elapsed_ms INTEGER
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS story_shorts (
+                video_id INTEGER NOT NULL REFERENCES videos(id), scene INTEGER NOT NULL,
+                slot TEXT UNIQUE NOT NULL, phase TEXT NOT NULL, youtube_id TEXT UNIQUE,
+                title TEXT NOT NULL, PRIMARY KEY(video_id,scene)
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS agent_versions (
+                role TEXT PRIMARY KEY, version TEXT NOT NULL, previous TEXT,
+                evidence TEXT NOT NULL, updated_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS strategy_changes (
+                id INTEGER PRIMARY KEY, role TEXT NOT NULL, previous TEXT NOT NULL,
+                version TEXT NOT NULL, evidence TEXT NOT NULL, changed_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("CREATE INDEX IF NOT EXISTS work_by_batch ON agent_work(batch, id)")
+        connection.execute("CREATE INDEX IF NOT EXISTS work_by_role ON agent_work(role, version, status)")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS weekly_production (
                 video_id INTEGER PRIMARY KEY REFERENCES videos(id),

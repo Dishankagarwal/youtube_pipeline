@@ -168,6 +168,12 @@ class DashboardTests(unittest.TestCase):
             response = error
         return response.status, response.read(), dict(response.headers.items())
 
+    def test_team_history_read_only(self):
+        status, team, _ = self._request("/api/team")
+        self.assertEqual(status, 200)
+        self.assertEqual(team["history"], [])
+        self.assertIn("director", {row["role"] for row in team["roster"]})
+
     def test_dashboard_assets_and_overview_are_served(self) -> None:
         status, page, headers = self._request("/")
         self.assertEqual(status, 200)
@@ -435,6 +441,44 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(overview["credentials"]["gemini"])
         self.assertNotIn(secret, json.dumps(overview))
+
+    def test_weekly_pause_resume_and_stop(self):
+        entered, release, resumed = threading.Event(), threading.Event(), threading.Event()
+
+        def batch(report):
+            entered.set()
+            release.wait(3)
+            report(10, "Preparing")
+            resumed.set()
+            for _ in range(400):
+                time.sleep(.01)
+                report(11, "Waiting")
+            self.fail("Stop was ignored")
+
+        job = self.jobs.submit("weekly", None, lambda: None, progress_action=batch)
+        jid = job["job_id"]
+        def post(command, local=True):
+            return self._request(f"/api/jobs/{jid}/{command}", method="POST", payload={}, local_origin=local)[0]
+
+        self.assertTrue(entered.wait(2))
+        self.assertEqual(post("stop", False), 403)
+        self.assertEqual(post("pause"), 200)
+        release.set()
+        for _ in range(100):
+            if self.jobs.get(jid)["control"] == "paused":
+                break
+            time.sleep(.01)
+        self.assertEqual(self.jobs.get(jid)["control"], "paused")
+        self.assertFalse(resumed.is_set())
+        self.assertEqual(post("resume"), 200)
+        self.assertTrue(resumed.wait(2))
+        self.assertEqual(post("stop"), 200)
+        for _ in range(100):
+            if self.jobs.get(jid)["status"] == "stopped":
+                break
+            time.sleep(.01)
+        self.assertEqual(self.jobs.get(jid)["status"], "stopped")
+        self.assertEqual(post("resume"), 409)
 
     def test_background_jobs_retain_success_and_failure_status(self) -> None:
         completed = threading.Event()

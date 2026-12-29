@@ -49,6 +49,7 @@ class SceneVisual:
     media_path: Path | None
     is_video: bool
     cutaway: Path | None = None
+    edited: bool = False
 
 
 @dataclass(frozen=True)
@@ -746,8 +747,9 @@ def _render_chart(scene: Any, selected_title: str, dossier: dict[str, Any], path
         spine.set_color("#435064")
     urls = _source_urls(scene, dossier)
     footer = "Sources: " + " | ".join(urls[:3])
-    figure.text(0.06, 0.035, footer[:260], color="#a6b5c7", fontsize=14, wrap=True)
-    figure.subplots_adjust(left=0.08, right=0.97, top=0.90, bottom=0.18)
+    # Allow for the renderer's 10% zoom with an off-centre camera.
+    figure.text(0.10, 0.09, footer[:260], color="#a6b5c7", fontsize=14, wrap=True)
+    figure.subplots_adjust(left=0.15, right=0.90, top=0.81, bottom=0.21)
     path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(path, dpi=100, facecolor=figure.get_facecolor())
     plt.close(figure)
@@ -758,7 +760,7 @@ def _chart_value_label(value: float, unit: str) -> str:
     if normalized_unit in {"%", "percent", "percentage"}:
         return f"{value:,.1f}%"
     if normalized_unit in {"$", "usd"}:
-        return f"${value:,.1f}"
+        return f"${value:,.1f}" if float(value).is_integer() else f"${value:,.2f}"
     return f"{value:,.1f}"
 
 
@@ -835,6 +837,11 @@ def render_scene_visuals(
     selected_title = str(_value(script, "selected_title"))
 
     scenes = list(_value(script, "scenes"))
+    planned = bool(getattr(script, "creative_plan", None))
+    if planned:
+        from . import studio
+        topic = selected_title + " " + getattr(script, "topic_title", "")
+        seen = set()
     report = progress_callback or (lambda _progress, _message: None)
     for index, scene in enumerate(scenes, start=1):
         scene_id = int(_value(scene, "scene_id"))
@@ -845,7 +852,11 @@ def render_scene_visuals(
         )
         if scene_id in generated or scene_id < 1:
             raise ValueError("Script scene IDs must be unique positive integers.")
-        cutaway = generate_cutaway(scene, selected_title, visual_directory)
+        if planned:
+            cutaway = visual_directory / f"cutaway_{scene_id}.png"
+            studio.cutaway(scene, topic, index-1, len(scenes)).save(cutaway)
+        else:
+            cutaway = generate_cutaway(scene, selected_title, visual_directory)
         if visual_type == "stock_video":
             path = fetch_stock_clip(
                 database_path=database_path,
@@ -856,7 +867,14 @@ def render_scene_visuals(
                 pexels_api_key=pexels_api_key,
                 pixabay_api_key=pixabay_api_key,
             )
-            if path is None:
+            if planned and path and studio.repeated_media(path, seen):
+                report(round(100*index/len(scenes)), "Replacing repeated stock with original artwork")
+                path = None
+            if path is None and planned and studio.subject(topic):
+                path = visual_directory / f"illustrated_{scene_id}.png"
+                studio.scene_art(scene, topic, index-1, len(scenes)).save(path)
+                generated[scene_id] = SceneVisual(scene_id, path, False, cutaway)
+            elif path is None:
                 path = visual_directory / f"scene_{scene_id}_fallback.png"
                 _render_evidence_card(scene, selected_title, dossier, path)
                 generated[scene_id] = SceneVisual(scene_id, path, False, cutaway)
@@ -871,12 +889,17 @@ def render_scene_visuals(
 
         path = visual_directory / f"scene_{scene_id}.png"
         if visual_type == "custom_chart":
+            if planned:
+                studio.verify_chart(scene, dossier)
             if not render_charts:
                 generated[scene_id] = SceneVisual(scene_id, None, False, cutaway)
                 continue
             _render_chart(scene, selected_title, dossier, path)
         elif visual_type in {"callout_card", "primary_doc"}:
-            _render_evidence_card(scene, selected_title, dossier, path)
+            if planned:
+                studio.scene_art(scene, topic, index-1, len(scenes)).save(path)
+            else:
+                _render_evidence_card(scene, selected_title, dossier, path)
         else:
             raise ValueError(f"Unsupported scene visual type: {visual_type}.")
         generated[scene_id] = SceneVisual(scene_id, path, False, cutaway)
@@ -929,42 +952,6 @@ def _illustration(index: int, subject: str = "") -> Image.Image:
             draw.polygon([(tip, y+190), (tip+54, y+190), (tip, y+242)], color)
         draw.text((890, 202), "?", font=_font(150, True), anchor="mm", fill="#101729")
         draw.text((1011, 440), "AI", font=_font(137, True), anchor="mm", fill="#101729")
-    elif index % 3 == 0:
-        # Layered neural network
-        layers = [
-            [(cx + 119*(i-2), cy + 82*j - 41*(n-1)) for j in range(n)]
-            for i, n in enumerate((3, 5, 7, 5, 1))
-        ]
-        for left, right in zip(layers, layers[1:]):
-            for a in left:
-                for b in right:
-                    draw.line([a, b], "#47796a", width=2)
-            draw.line([left[len(left)//2], right[len(right)//2]], accent, width=6)
-        for layer in layers:
-            for x, y in layer:
-                r = 28 if len(layer) == 1 else 15
-                draw.ellipse((x-r, y-r, x+r, y+r), accent if y == cy else "#0e2030", accent, 4)
-    elif index % 3 == 1:
-        # Fingerprint ridges, broken up at the scan line.
-        for i in range(1, 19):
-            r = 13*i
-            draw.arc((cx-r, cy-1.2*r, cx+r, cy+1.2*r), 106+i*3, 421-i*2,
-                     accent if i % 4 else "#fff0c4", width=6)
-        draw.rectangle((674, 353, 1226, 367), "#200f24")
-        draw.line((680, 360, 1220, 360), "#fff4c4", 4)
-    else:
-        for axis in range(-4, 5):
-            for sign in (-1, 1):
-                for vertical in (True, False):
-                    points = [(axis*36, sign*174), (axis*36, sign*218), (axis*58, sign*304)]
-                    draw.line([(cx+x, cy+y) if vertical else (cx+y, cy+x) for x,y in points],
-                              "#57adce", width=4)
-        for r in (186, 160, 116):
-            draw.rounded_rectangle((cx-r, cy-r, cx+r, cy+r), 22, "#0d1931", accent, 5)
-        for i in range(4):
-            for j in range(4):
-                x, y = cx-92+i*48, cy-92+j*48
-                draw.rounded_rectangle((x,y,x+40,y+40), 5, accent if i >= j else "#2669ac")
     return image
 
 
@@ -998,7 +985,12 @@ def generate_thumbnails(*, script: Any, output_dir: str | Path) -> list[Path]:
     paths = []
     for index, concept in enumerate(concepts):
         path = destination / f"thumbnail_{index+1}.png"
-        _poster(str(_value(concept, "text_overlay")), index, thumbnail=True,
-                subject=_optional_value(script, "selected_title", "") or "").save(path)
+        from .studio import best_poster, subject
+        title = _optional_value(script, "selected_title", "") or ""
+        topic = title + " " + (getattr(script, "topic_title", "") or "")
+        if not subject(topic):
+            topic += " " + (_optional_value(concept, "visual_concept", "") or "")
+        image = best_poster(str(_value(concept, "text_overlay")), index, topic)
+        image.save(path)
         paths.append(path)
     return paths

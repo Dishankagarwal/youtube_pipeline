@@ -423,16 +423,54 @@ def collect_candidates(
     return list(unique.values()), warnings
 
 
-def score_candidates(
+def score_candidates(candidates, *, api_key, model, database_path=None, markets=None):
+    """Keep valid results across attempts. Duplicate IDs are ambiguous."""
+    from collections import Counter
+    from .job_control import checkpoint
+    results = []
+    for offset in range(0, len(candidates), 12):
+        pending = list(range(offset, min(offset + 12, len(candidates))))
+        accepted = {}
+        for attempt in range(3):
+            checkpoint()
+            try:
+                response = _score_batch([candidates[i] for i in pending], api_key=api_key,
+                                        model=model, database_path=database_path, markets=markets)
+            except ValueError:
+                if attempt == 2:
+                    raise
+                continue
+            counts = Counter(item.candidate_index for item in response.scores)
+            for item in response.scores:
+                i = item.candidate_index
+                if 0 <= i < len(pending) and counts[i] == 1:
+                    accepted[pending[i]] = item
+            pending = [i for i in pending if i not in accepted]
+            if not pending:
+                break
+        if pending:
+            raise ValueError("Gemini scoring response must score every candidate exactly once.")
+        for index, item in sorted(accepted.items()):
+            brief = None
+            if isinstance(item, AudienceScore):
+                matched = [code for code in markets if code in item.markets]
+                if (not matched or set(item.markets) - set(markets)
+                        or not item.rationale.strip() or not item.original_angle.strip()):
+                    continue
+                brief = {"markets": matched, "rationale": item.rationale.strip()[:500],
+                         "original_angle": item.original_angle.strip()[:500]}
+            results.append(ScoredCandidate(candidates[index], item.score, item.rationale.strip(), brief))
+    return results
+
+
+def _score_batch(
     candidates: list[Candidate],
     *,
     api_key: str,
     model: str | list[str],
     database_path: str | Path | None = None,
     markets: tuple[str, ...] | None = None,
-) -> list[ScoredCandidate]:
-    if not candidates:
-        return []
+) -> CandidateScoreResponse | AudienceResponse:
     schema = AudienceResponse if markets else CandidateScoreResponse
     rubric = "Target the United States, United Kingdom, Canada and Australia. "
     if markets:
@@ -446,7 +484,8 @@ def score_candidates(
             "or global view counts. Give generic summaries, unsupported hype and local-only "
             "stories outside these markets at most 4. "
         )
-    prompt = rubric + (
+    from . import team
+    prompt = team.brief("trends", "audience") + rubric + (
         "Score each candidate for its likely appeal to English-speaking viewers "
         "in the target markets. Score topical relevance and "
         "explanatory potential from 1 (weak) to 10 (strong); do not infer RPM or "
@@ -490,22 +529,7 @@ def score_candidates(
         if client is not None:
             client.close()
 
-    indexes = [item.candidate_index for item in score_response.scores]
-    if sorted(indexes) != list(range(len(candidates))):
-        raise ValueError("Gemini scoring response must score every candidate exactly once.")
-    results = []
-    for item in score_response.scores:
-        brief = None
-        if isinstance(item, AudienceScore):
-            matched = [code for code in markets if code in item.markets]
-            if (not matched or set(item.markets) - set(markets)
-                    or not item.rationale.strip() or not item.original_angle.strip()):
-                continue
-            brief = {"markets": matched, "rationale": item.rationale.strip()[:500],
-                     "original_angle": item.original_angle.strip()[:500]}
-        results.append(ScoredCandidate(candidates[item.candidate_index], item.score,
-                                       item.rationale.strip(), brief))
-    return results
+    return score_response
 
 
 def select_by_content_mix(
@@ -615,7 +639,8 @@ def ingest_topics(
         round_index += 1
 
     report(35, f"Asking Gemini to score {len(candidates_to_score)} candidate topics")
-    scored = score_candidates(
+    from . import team
+    scored = team.delegate("audience", None, "Score topics against target markets", score_candidates,
         candidates_to_score,
         api_key=gemini_api_key,
         model=config["models"]["scoring"],
