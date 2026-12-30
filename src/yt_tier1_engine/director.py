@@ -107,21 +107,18 @@ def usable(beats, narration):
 
 def complete_storyboard(script, database, vid, models, report):
     """One cached visual-only request for missing or stale cues. No new claims."""
-    from . import script_gen as sg
+    from . import script_gen as sg, supervisor
 
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key or not models:
         return script
-    missing = {}
-    for scene in script.scenes:
-        if scene.visual_type == "custom_chart":
-            continue
-        beats = usable(scene.direction.beats if scene.direction else [], scene.narration)
-        physical = {b.subject.casefold() for b in beats if b.shot in {"footage", "illustration"}}
-        if len(physical) < 3:
-            missing[scene.scene_id] = scene.narration
+    issues = supervisor.storyboard_reviews(script.scenes)
+    missing = {s.scene_id: s.narration for s in script.scenes if s.scene_id in issues}
     if not missing:
         return script
+    team.decision(vid, "Supervisor requested visual revisions",
+                  f"Revise only scenes {sorted(missing)} with missing or repetitive shots.",
+                  "warning", "director")
     prompt = (
         team.brief("manager", "director", "visual", "production")
         + "Your sole deliverable is a list of live-action camera setups for each supplied scene_id. "
@@ -149,7 +146,8 @@ def complete_storyboard(script, database, vid, models, report):
         "Divide the narration into fifths. Use a unique exact cue at the start of EACH fifth. "
         "Before returning check each shot against its own words. If you can only explain the shot with "
         "a metaphor or by referring to another scene, replace it. "
-        + json.dumps({"title": script.selected_title, "narration": missing}, ensure_ascii=False))
+        + json.dumps({"title": script.selected_title, "narration": missing,
+                      "supervisor_feedback": issues}, ensure_ascii=False))
     report(59, f"Planning visual coverage for {len(missing)} scenes")
     client = None
     try:
@@ -185,8 +183,16 @@ def complete_storyboard(script, database, vid, models, report):
             scene.direction.beats = sorted(beats + [b for b in existing if b.shot != "illustration"],
                                            key=position)
             del missing[entry.scene_id]
-    if missing:
-        team.decision(vid, "Local cues", f"Missing coverage for scenes {sorted(missing)}", "warning", "director")
+    if getattr(result, "creative_plan", None):
+        for shot in result.creative_plan.shots:
+            if shot.scene_id in issues and shot.scene_id not in missing:
+                shot.beats = by_id[shot.scene_id].direction.beats
+    remaining = supervisor.storyboard_reviews(result.scenes)
+    if remaining:
+        team.decision(vid, "Local cues", f"Local editor must fill scenes {sorted(remaining)}",
+                      "warning", "director")
+    else:
+        team.decision(vid, "Storyboard recheck", "Revised shots passed coverage review.", role="director")
     return result
 
 

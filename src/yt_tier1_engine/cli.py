@@ -120,6 +120,8 @@ def _build_parser() -> argparse.ArgumentParser:
     analytics = commands.add_parser("analytics", help="Write YouTube performance feedback")
     analytics.add_argument("--days", type=int, default=28)
     analytics.add_argument("--refresh", action="store_true", help="Also refresh dashboard counts and traffic sources")
+    analytics.add_argument("--revenue", action="store_true",
+                           help="Authorize read-only earnings and refresh the 28-day channel review")
     analytics.add_argument("--output", type=Path, default=Path("data/weekly_feedback.md"))
     analytics.add_argument("--dry-run", action="store_true", help="Use offline sample metrics")
     test = commands.add_parser("test-production", help="Run automatic gates and local exports without uploading")
@@ -183,8 +185,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "analytics":
             from yt_tier1_engine.analytics_loop import write_feedback
 
+            if args.revenue and not args.dry_run:
+                if args.days != 28:
+                    raise ValueError("The revenue review requires the standard 28-day analytics window.")
+                from .upload_yt import youtube_credentials
+                youtube_credentials(analytics=True, revenue=True)
             path = write_feedback(args.database, args.output, days=args.days, dry_run=args.dry_run,
-                                  refresh=args.refresh)
+                                  refresh=args.refresh or args.revenue)
             print(f"{'Dry run (sample)' if args.dry_run else 'YouTube'} feedback saved to {path}")
             return 0
 

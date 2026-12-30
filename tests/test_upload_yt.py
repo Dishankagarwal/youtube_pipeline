@@ -65,6 +65,8 @@ class YouTubeConnectionTests(unittest.TestCase):
             }}))
             for options, scopes in [
                 ({"analytics": True}, ["yt-analytics.readonly", "youtube.readonly"]),
+                ({"analytics": True, "revenue": True},
+                 ["yt-analytics.readonly", "youtube.readonly", "yt-analytics-monetary.readonly"]),
                 ({"captions": True}, ["youtube.force-ssl"]),
                 ({}, ["youtube.upload"]),
             ]:

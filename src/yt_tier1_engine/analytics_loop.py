@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from yt_tier1_engine.db import get_script_package, uploaded_videos
 from yt_tier1_engine.ingest import MARKETS
+from yt_tier1_engine.job_control import Stopped, checkpoint
 from yt_tier1_engine.packaging_judge import packaging_checks
 from yt_tier1_engine.upload_yt import youtube_credentials
 
@@ -45,14 +46,30 @@ def _service() -> Any:
     return build("youtubeAnalytics", "v2", credentials=youtube_credentials(analytics=True))
 
 
+def _rows(request, optional=None, label=""):
+    """One bounded retry on these read-only reports. Keep optional outages explicit."""
+    checkpoint()
+    try:
+        return request.execute(num_retries=1).get("rows") or []
+    except Stopped:
+        raise
+    except Exception as error:
+        status = getattr(getattr(error, "resp", None), "status", None)
+        if optional is None or not (status in {500, 502, 503, 504} or isinstance(error, TimeoutError)):
+            raise
+        optional.append(label)
+        return []
+
+
 def _measure(service: Any, label: str, video_id: str, start: date, end: date,
-             runtime: int = 0) -> Performance | None:
+             runtime: int = 0, unavailable: list[str] | None = None) -> Performance | None:
     def query(metrics: str, **options: str) -> list[list[Any]]:
-        result = service.reports().query(
+        request = service.reports().query(
             ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(),
             filters=f"video=={video_id}", metrics=metrics, **options,
-        ).execute()
-        return result.get("rows") or []
+        )
+        return _rows(request, unavailable if options else None,
+                     f"{label} " + ("geography" if options.get("dimensions") == "country" else "retention"))
 
     totals = query(METRICS)
     if not totals or not totals[0][0]:
@@ -185,6 +202,7 @@ def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run
     start = end - timedelta(days=days - 1)
     rows = []
     missing = []
+    unavailable = []
     if dry_run:
         rows = [
             Performance("Sample A", 1200, 7200, 360, 60, 18, 72, (7, 22, 23)),
@@ -206,20 +224,22 @@ def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run
             report_progress(20 + round(70 * index / len(uploads)), f"Checking watch data for video #{local_id}")
             try:
                 counts = stats.get(video_id, {})
-                item = _measure(service, label, video_id, start, end, counts.get("runtime", 0))
+                item = _measure(service, label, video_id, start, end, counts.get("runtime", 0), unavailable)
                 if refresh:
-                    sources = service.reports().query(
+                    sources = _rows(service.reports().query(
                         ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(),
                         filters=f"video=={video_id}", dimensions="insightTrafficSourceType",
                         metrics="views,estimatedMinutesWatched",
-                    ).execute().get("rows") or []
+                    ), unavailable, f"{label} traffic sources")
                     snapshot[str(local_id)] = {
                         "captured": captured, "start": str(start), "end": str(end),
                         "counts": counts, "analytics": asdict(item) if item else None,
                         "sources": sorted(sources, key=lambda row: row[1], reverse=True),
                     }
+            except Stopped:
+                raise
             except Exception as error:
-                raise RuntimeError(f"YouTube Analytics failed for {label}: {error}") from error
+                raise RuntimeError(f"YouTube Analytics failed for {label} ({type(error).__name__}).") from error
             if item:
                 rows.append(item)
             else:
@@ -227,9 +247,10 @@ def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run
 
     report_progress(95, "Saving the local performance report")
     report = _report(rows, missing, start, end, dry_run)
+    if unavailable:
+        report += "\nTemporarily unavailable from YouTube — " + ", ".join(unavailable) + ".\n"
     if refresh and not dry_run and service is not None:
         from . import experiments
-        from .job_control import Stopped
         try:
             version, evidence = experiments.refresh(database_path, service, start, end)
         except Stopped:
@@ -243,6 +264,19 @@ def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run
                            f"{s['retention']:.1f}% watched · {s['market_views']} target-market views · "
                            f"{s['subscribers']} subscribers")
             report += "\n"
+    if snapshot and days == 28 and database_path.is_file():
+        from . import channel_analyst
+        try:
+            analysis = channel_analyst.record(database_path, snapshot, service, end)
+        except Stopped:
+            raise
+        except Exception:
+            report += "\nChannel review unavailable. See the last saved review in Production team.\n"
+        else:
+            # Leave monetary figures in local SQLite, outside model prompts.
+            report += ("\n## Documentary experiment\n" + analysis["reason"] + " "
+                       + channel_analyst.STRATEGIES[analysis["strategy"]] + "\n")
+            report += "".join(f"\n- {line}" for line in analysis["diagnostics"]) + "\n"
     if snapshot:
         report += "\n## Lifetime counts at " + captured + " (separate from Analytics)\n"
         for key, record in snapshot.items():

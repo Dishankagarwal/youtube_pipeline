@@ -116,6 +116,54 @@ Counts reflect timeline appearances, including returns to the same asset.
 Review sampled imagery for text artifacts and relevance. Passing technical
 checks does not establish factual accuracy or the quality of generated art.
 
+### Production supervisor
+
+Open **Discover → Production team** to see the supervisor's review of the
+manager and 16 specialists. Expand **Active corrections** to see which role
+receives each change, individual video observations and the last verified
+YouTube Help links. The first run also classifies earlier job records.
+
+The supervisor runs inside weekly production and local rehearsals. It reviews
+recorded outcomes and selected structured results without a separate model
+call for every task. **Observed** means a task ran. **Passed** records an
+explicit gate decision. Corrections use a fixed set of instructions. They
+expire after three relevant successful checks or 30 days. Revisions use the
+existing bounded editorial, evidence and storyboard requests. In particular,
+the director gets the specific scene numbers with missing or repeated shots
+and checks the revised plan again. Unresolved release issues can still hold a
+story. An uncertain upload never triggers an automatic second upload.
+
+A live 28-day refresh checks three official YouTube Help pages at most once
+a week and reads the channel's own results. The only external material the
+supervisor uses for coaching is a match to a known practice. Web pages
+cannot change prompts directly, run code, override a gate or publish a video.
+The dashboard shows which checks are current. Historical viewer data is
+observational and cannot prove why a viewer left.
+
+The documentary experiment starts with a baseline. It requires at least
+two films with 100 reported US, GB, CA and AU views combined per film.
+It can then test the opening, pacing or regional framing. A median 30-second
+watch ratio below 65%, a drop of at least 8 percentage points or a target
+share below half even after allowing for unknown geography can suggest a
+test. A five-point median deficit in percentage viewed across at least three
+trial and three baseline films pauses the experiment. These are internal
+sampling choices. YouTube provides no guarantee of distribution or income.
+Reports older than 14 days revert to baseline guidance.
+
+The monthly target defaults to USD 2,000. Change
+`STORYFOUNDRY_MONTHLY_GOAL_USD` in the local environment to adjust it.
+For the optional **read-only** estimate of channel earnings in the previous
+calendar month, authorize the extra scope once from the project directory.
+
+```powershell
+.\.venv\Scripts\python.exe -m yt_tier1_engine analytics --refresh --revenue
+```
+
+Normal weekly runs reuse an existing grant. Without permission or a reported
+amount, the dashboard displays unavailable earnings. Only local SQLite and
+the dashboard receive the amount. The weekly feedback Markdown and Gemini
+prompts omit it. An offline sample never trains the supervisor.
+
 ### Automatic recovery and a local rehearsal
 
 The weekly manager and the local rehearsal use `documentary.automation` in

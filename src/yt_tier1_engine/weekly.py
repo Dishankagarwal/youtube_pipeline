@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import db, maintenance, render, script_gen, upload_yt, team
+from . import db, maintenance, render, script_gen, upload_yt, team, supervisor
 from .ingest import ingest_topics
 from .job_control import checkpoint, Stopped
 from .vault import BACKUP_SAVED, backup
@@ -346,6 +346,10 @@ def _run(database, config, output, progress, shorts_count=0):
                       _schedule, service, channel, youtube_id, slot, title)
         _mark(database, vid, "scheduled", youtube_id)
         row.update(video_id=vid, phase="scheduled", detail=youtube_id)
+    if pending:
+        with team.assignment("judge", None, "Reconcile the manager's release slots") as check:
+            count = supervisor.verify_schedule(database, pending)
+            check["decision"] = f"Verified {count} distinct scheduled YouTube IDs against the manager's plan."
     short_total = 0
     shorts_review = []
     if shorts_count:

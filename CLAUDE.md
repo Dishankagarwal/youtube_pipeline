@@ -2,6 +2,22 @@
 
 ## Agent handoffs
 
+The production supervisor is a local reviewer over the manager and 16
+specialists. Keep one `supervisor_reviews` row per finished `agent_work`
+record. Use fixed role-specific lessons in `supervisor.py`. Keep historical
+decisions, provider errors and raw web text out of model instructions.
+Preserve the difference between an observed task and an explicit approval.
+Judge shot coverage across the story and recheck visual revisions without
+changing approved narration. Reconcile completed slots before archiving.
+
+`channel_analyst.py` uses live 28-day metrics for reversible documentary
+experiments. `channel_reviews` holds observations and `coaching_trials`
+records the strategy used for each supervised script. Keep the monthly
+channel goal separate from the audience experiment. Read estimated revenue
+for the previous calendar month only with the monetary grant. Explicit
+`analytics --refresh --revenue` opts in. Ordinary production and dry runs
+must never request new monetary permission. Keep income out of model prompts.
+
 Keep one dashboard brief per role in `team.BRIEFS`. Send only the relevant
 briefs to existing model calls. Review ranges, units, attribution and forecasts
 against primary excerpts. Never add regional claims to force market relevance.
@@ -43,8 +59,8 @@ studio.py creates local artwork and visual checks. weekly.py runs these before
 automated QA. shorts.py exports caption-aligned edits and schedules them only
 with explicit weekly opt-in. Preserve story_shorts reservations across retries.
 An uncertain upload or caption insert needs Studio review. experiments.py
-compares sibling clips during analytics refresh. Only Shorts ranking can
-change automatically. agent_versions stores the latest evidence and
+compares sibling clips during analytics refresh. Shorts ranking changes
+independently of documentary coaching. agent_versions stores the latest evidence and
 strategy_changes records each version change. Never weaken the review gates.
 
 ## StoryFoundry 2.0 phase 2

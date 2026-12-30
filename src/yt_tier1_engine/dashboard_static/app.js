@@ -409,6 +409,58 @@ function renderWeekly(rows, jobs) {
     job?.status === "stopped" ? job.progress_message : job?.error || summary.filter(Boolean).join(" · ");
 }
 
+function showSupervisor(data, names) {
+  const panel = $("#team-supervisor");
+  if (!panel || !data) return;
+  const analyst = data.analyst;
+  const money = new Intl.NumberFormat("en-US", {style: "currency", currency: "USD"});
+  const details = node("details");
+  details.open = Boolean(panel.querySelector("details")?.open);
+  const income = analyst.income;
+  const amount = income?.usd;
+  panel.replaceChildren(node("h3", "eyebrow", data.name),
+    node("small", "", data.reviewed + " completed work records reviewed, including past runs"));
+  const target = "Monthly goal " + money.format(analyst.goal);
+  if (Number.isFinite(amount)) {
+    const gap = analyst.gap;
+    panel.append(node("p", "", target + " · " + income.month + " estimated revenue " +
+      money.format(amount) + " · " + analyst.progress + "% · " + (gap > 0 ? money.format(gap) + " remaining" : "Goal reached")));
+    const bar = node("progress");
+    bar.max = analyst.goal;
+    bar.value = Math.max(0, amount);
+    bar.setAttribute("aria-label", "Monthly revenue progress");
+    panel.append(bar);
+  } else {
+    panel.append(node("p", "", target + " · " + (income?.month || "") +
+      " earnings unavailable · " + (income?.status || "Waiting for refresh")));
+    if (income?.status === "Permission needed") {
+      panel.append(node("small", "", "Optional one-time authorization in PowerShell"),
+        node("code", "", ".\\.venv\\Scripts\\python.exe -m yt_tier1_engine analytics --refresh --revenue"));
+    }
+  }
+  if (analyst.end) {
+    panel.append(node("small", "", (analyst.stale ? "Stale · " : "") +
+      "28 days ending " + analyst.end + " · " + analyst.measured + " documentaries with data · " +
+      analyst.views + " views · " + (analyst.target_views || "No") + " reported target-market views"));
+  }
+  panel.append(node("p", "", analyst.reason + " " + analyst.instruction));
+  details.append(node("summary", "", data.lessons.length + " active corrections · Official guidance"));
+  for (const text of analyst.diagnostics || []) details.append(node("p", "", text));
+  for (const note of data.lessons) {
+    const line = node("p");
+    line.append(node("strong", "", note.roles.map(r => names.get(r) || r).join(", ") +
+      (note.video_id ? " · #" + note.video_id : "")), node("br"), document.createTextNode(note.instruction));
+    details.append(line);
+  }
+  for (const source of analyst.sources) {
+    const line = node("p", "", source.tip + " ");
+    line.append(safeLink(source.url, "YouTube Help · verified " + source.checked));
+    details.append(line);
+  }
+  if (analyst.sources.length < 3) details.append(node("small", "", "Some official guidance is awaiting verification."));
+  panel.append(details);
+}
+
 let teamSnapshot = "";
 async function loadTeam() {
   if (!$("#team").open || $("#team").hidden) return;
@@ -417,6 +469,7 @@ async function loadTeam() {
     const key = JSON.stringify(data);
     if (key === teamSnapshot) return;
     const names = new Map(data.roster.map(a => [a.role, a.name]));
+    showSupervisor(data.supervisor, names);
     const groups = new Map();
     for (const agent of data.roster) {
       if (!groups.has(agent.group)) {
@@ -454,6 +507,8 @@ async function loadTeam() {
       item.append(node("small", "", new Date(work.started_at).toLocaleString() + " · " +
         names.get(work.role) + " v" + work.version + video + " · " + work.status));
       item.append(node("p", "", [work.assignment, work.decision].filter(Boolean).join(" · ")));
+      if (work.supervisor_verdict) item.append(node("small", "", "Supervisor · " +
+        work.supervisor_verdict + (work.lesson ? " · " + work.lesson : "")));
       log.append(item);
     }
     const budget = data.limit === null ? data.requests : data.requests + "/" + data.limit;

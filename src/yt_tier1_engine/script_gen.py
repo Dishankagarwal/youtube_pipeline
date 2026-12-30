@@ -1099,4 +1099,5 @@ def generate_script(
         raise RuntimeError(
             f"Unable to save script package for video #{resolved_video_id}: {error}"
         ) from error
+    team.record_trial(resolved_video_id)
     return script_path

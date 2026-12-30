@@ -5,14 +5,14 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pydantic import ValidationError
 
-from . import db
+from . import db, supervisor, channel_analyst
 from .job_control import Stopped
 from .usage import usage_summary
 
 # Version the behaviour independently of the underlying API model.
 ROLES = {
-    "manager": ("General manager", "Operations", "Rules", "1.1"),
-    "performance": ("Performance analyst", "Research", "YouTube", "1.0"),
+    "manager": ("General manager", "Operations", "Rules + supervisor", "2.0"),
+    "performance": ("Performance analyst", "Research", "YouTube + official guidance", "2.0"),
     "trends": ("Trend analyst", "Research", "Feeds", "1.0"),
     "audience": ("Audience analyst", "Research", "Gemini", "1.0"),
     "research": ("Researcher", "Research", "Gemini", "1.0"),
@@ -38,6 +38,8 @@ BRIEFS = {
         "unconfirmed upload. Local tests must stop before any publication or remote backup."
     ),
     "performance": (
+        "Track progress toward the channel's monthly USD goal from authorized monetary reports only. "
+        "Use audience response to choose one measurable test. No income promises or invented RPM. "
         "Look for a pattern across comparable videos, separating Shorts from documentaries. Compare average "
         "percentage viewed, watch time and US/GB/CA/AU share. Treat low views and missing metrics as uncertainty. "
         "Use feedback to choose a packaging or pacing experiment. Never use analytics as a factual source."
@@ -139,7 +141,15 @@ BRIEFS = {
 
 def brief(*roles):
     """Share only the relevant editorial guidance with each model call."""
-    return " ".join(BRIEFS[role] for role in roles) + " "
+    base = " ".join(BRIEFS[role] for role in roles) + " "
+    context = _current.get()
+    if not context:
+        return base
+    with db._connect(context[0]) as con:
+        notes = supervisor.guidance(con, roles)
+    if notes:
+        base += "Supervisor instructions for this assignment. " + " ".join(notes) + " "
+    return base
 
 
 _current = ContextVar("production_manager", default=None)
@@ -207,6 +217,7 @@ def supervise(database):
         con.execute("""UPDATE agent_work SET status='interrupted', finished_at=?,
                        decision='Previous session ended before reporting completion'
                        WHERE status='running'""", (db._utc_now(),))
+        supervisor.backfill(con)
     token = _current.set((database, uuid.uuid4().hex))
     cooldowns = _cooldowns.set({})
     try:
@@ -247,11 +258,25 @@ def assignment(role, vid, task):
             con.execute("""UPDATE agent_work SET status=?,decision=?,finished_at=?,elapsed_ms=?
                            WHERE id=?""", (outcome["status"], outcome["decision"], db._utc_now(),
                                           round(1000 * (time.monotonic()-start)), work))
+            supervisor.review(con, work, role, task, outcome["status"], outcome["decision"],
+                              outcome.get("lesson", ""))
 
 
 def delegate(role, vid, task_label, action, /, *args, **kwargs):
-    with assignment(role, vid, task_label):
-        return action(*args, **kwargs)
+    with assignment(role, vid, task_label) as outcome:
+        result = action(*args, **kwargs)
+        if supervised():
+            outcome["lesson"] = supervisor.assess(role, result)
+        return result
+
+
+def record_trial(vid):
+    context = _current.get()
+    if context:
+        with db._connect(context[0]) as con:
+            strategy = channel_analyst.status(con)["strategy"]
+            con.execute("INSERT OR REPLACE INTO coaching_trials VALUES (?,?,?)",
+                        (vid, strategy, db._utc_now()))
 
 
 def decision(vid, task, reason, status="completed", role="manager"):
@@ -298,12 +323,14 @@ def overview(database):
     import json
     with db._connect(database) as con:
         strategy = con.execute("SELECT * FROM agent_versions WHERE role='shorts'").fetchone()
+        oversight = supervisor.overview(con)
         # Include the latest assignment for every role plus recent decisions.
         rows = con.execute("""
-            SELECT * FROM agent_work WHERE id IN (
+            SELECT w.*,s.verdict AS supervisor_verdict,s.lesson FROM agent_work w
+            LEFT JOIN supervisor_reviews s ON s.work_id=w.id WHERE w.id IN (
                 SELECT max(id) FROM agent_work GROUP BY role
                 UNION SELECT id FROM (SELECT id FROM agent_work ORDER BY id DESC LIMIT 60)
-            ) ORDER BY id DESC
+            ) ORDER BY w.id DESC
         """).fetchall()
         totals = {row["role"]: dict(row) for row in con.execute("""
             SELECT role, count(*) AS attempts, sum(status='completed') AS completed,
@@ -321,7 +348,7 @@ def overview(database):
         roster.append(dict(role=role, name=name, group=group, engine=engine, version=version,
                            brief=BRIEFS[role], latest=latest, totals=totals.get(role, {})))
     usage = usage_summary(database)
-    return {"roster": roster, "history": history[:60],
+    return {"roster": roster, "history": history[:60], "supervisor": oversight,
             "experiment": experiments.summary(strategy["version"],json.loads(strategy["evidence"]))
                 if strategy else "Shorts ranking awaits audience data.",
             "requests": usage["today"]["requests"], "limit": usage["daily_limit"]}

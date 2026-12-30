@@ -248,6 +248,25 @@ def initialize_database(database_path: str | Path) -> None:
         connection.execute("CREATE INDEX IF NOT EXISTS work_by_batch ON agent_work(batch, id)")
         connection.execute("CREATE INDEX IF NOT EXISTS work_by_role ON agent_work(role, version, status)")
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS supervisor_reviews (
+                work_id INTEGER PRIMARY KEY REFERENCES agent_work(id) ON DELETE CASCADE,
+                verdict TEXT NOT NULL, lesson TEXT NOT NULL, reviewed_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS channel_reviews (
+                end_date TEXT PRIMARY KEY, captured TEXT NOT NULL, evidence TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS coaching_trials (
+                video_id INTEGER PRIMARY KEY REFERENCES videos(id),
+                strategy TEXT NOT NULL, assigned_at TEXT NOT NULL
+            )
+        """)
+        from .supervisor import backfill
+        backfill(connection)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS weekly_production (
                 video_id INTEGER PRIMARY KEY REFERENCES videos(id),
                 slot TEXT UNIQUE,

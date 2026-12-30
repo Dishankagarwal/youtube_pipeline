@@ -340,6 +340,14 @@ h1 {
 .team-member small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; }
 .team-member p { margin: 5px 0 0; line-height: 1.5; }
 .team-member .team-brief summary { margin-top: 7px; color: var(--accent); font-size: 13px; }
+#team-supervisor { margin: 12px 0 20px; padding: 18px; border: 1px solid var(--border); border-radius: 12px; }
+#team-supervisor p { margin: 9px 0; line-height: 1.5; font-size: 14px; }
+#team-supervisor small { display: block; color: var(--muted); }
+#team-supervisor details { margin-top: 14px; }
+#team-supervisor summary { font-size: 14px; color: var(--accent); }
+#team-supervisor a { color: var(--accent); }
+#team-supervisor code { display: block; margin-top: 5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+#team-supervisor progress { width: min(100%, 420px); accent-color: var(--accent); }
 .team-state { font-size: 11px; color: var(--muted); text-transform: uppercase; }
 .team-state.running, .team-state.completed { color: #c2ef74; }
 .team-state.warning, .team-state.held, .team-state.failed { color: #ffc070; }
