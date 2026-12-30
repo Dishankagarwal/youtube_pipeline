@@ -12,7 +12,7 @@ from yt_tier1_engine import cloud_check, cloud_store as store, db, vault
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = """
 __init__ automation channel_analyst cloud_check cloud_gateway cloud_queue cloud_store cloud_sync
-db director experiments gemini_models gemini_schema ingest job_control packaging_judge
+db director evidence experiments gemini_models gemini_schema ingest job_control packaging_judge
 preparation research review script_gen stage supervisor team usage visual_manager writer
 """.split()
 WORKFLOW = ".github/workflows/storyfoundry.yml"

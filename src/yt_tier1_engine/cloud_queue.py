@@ -59,7 +59,7 @@ def run(vault, root, *, config=Path("config/niche_config.yaml"), history=store.H
     persist()
     marker = job_control.current.set(check)
     try:
-        preparation.refill(database, config, output, persist=persist)
+        preparation.refill(database, config, output, persist=persist, bounded_pass=True)
     finally:
         job_control.current.reset(marker)
         spent = usage.usage_summary(database)["today"]["requests"] - used

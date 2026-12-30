@@ -1,5 +1,8 @@
 """Allocate the visual budget over a complete documentary, before encoding."""
 from collections import Counter
+import hashlib
+import json
+from pathlib import Path
 import re
 
 from PIL import Image, ImageStat
@@ -76,6 +79,10 @@ class VisualManager:
         self.last = {}
         self.subjects = []
         self.stills = []
+        self.previous_stills = []
+        self.previous_clips = set()
+        self.clips = set()
+        self.unresolved = set()
         self.remaining = MAX_IMAGES
         self.scene_count = scene_count
         self.total_seconds = total_seconds
@@ -86,7 +93,28 @@ class VisualManager:
         return (model in stage.MODELS and self.counts[model] < MAX_APPEARANCES
                 and sid - self.last.get(model, -GAP) >= GAP)
 
+    def remember_recent(self, folder):
+        """Compare against the last three other productions, including rejected cuts."""
+        history = [p for p in folder.parent.parent.glob("*/visuals/shot_signatures.json")
+                   if p.parent != folder and p.parent.parent.name.isdecimal()]
+        for path in sorted(history, key=lambda p: p.stat().st_mtime, reverse=True)[:3]:
+            try:
+                saved = json.loads(path.read_text(encoding="utf8"))
+                self.previous_stills.extend(int(s) for s in saved["stills"])
+                self.previous_clips.update(saved["clips"])
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+
+    def save_signatures(self, folder):
+        folder.mkdir(parents=True, exist_ok=True)
+        temp = folder / "shot_signatures.tmp"
+        temp.write_text(json.dumps({"stills": self.stills, "clips": sorted(self.clips),
+                                    "unresolved": sorted(self.unresolved)}), encoding="utf8")
+        temp.replace(folder / "shot_signatures.json")
+
     def commit(self, sid, cuts):
+        # An alternative only counts once the edit has actually been encoded.
+        self.unresolved.discard(sid)
         for _, asset in cuts:
             if isinstance(asset, str):
                 self.counts[asset] += 1
@@ -94,12 +122,18 @@ class VisualManager:
 
     def fresh(self, path):
         if path.suffix.lower() == ".mp4":
-            return True  # Stock videos already have a file digest check.
+            with Path(path).open("rb") as handle:
+                digest = hashlib.file_digest(handle, "sha256").hexdigest()
+            if digest in self.previous_clips or digest in self.clips:
+                return False
+            self.clips.add(digest)
+            return True
         try:
             signature = fingerprint(path)
         except (OSError, ValueError):
             return False
-        if signature is None or any((signature ^ old).bit_count() <= 14 for old in self.stills):
+        if signature is None or any((signature ^ old).bit_count() <= 14
+                                    for old in self.stills + self.previous_stills):
             return False
         self.stills.append(signature)
         return True
@@ -149,6 +183,8 @@ class VisualManager:
             used.add(asset)
             assets.append((start, asset))
 
+        actions = []
+        reframed = False
         if base and (scene.visual_type == "primary_doc" or
                      (scene.key_takeaway or "").lower().startswith("settings /")):
             add(0, base)
@@ -156,8 +192,10 @@ class VisualManager:
             if self.fresh(base):
                 add(0, base)
             else:
+                self.unresolved.add(sid)
                 base = None
-        actions = []
+                if subject:
+                    actions.append((0, subject))
         # A device should illustrate a specific mechanism, never fill every silence.
         for start, kind, query in timeline + local:
             if kind == "illustration":
@@ -203,6 +241,10 @@ class VisualManager:
             if path and self.fresh(path):
                 add(start, path)
                 self.failures = 0
+            elif path and slots and not backups and not actions and not reframed:
+                # Use one remaining shot allocation to change framing without changing the subject.
+                reframed = True
+                backups.append("Wide establishing view from the opposite side, foreground in silhouette, " + query)
             elif not path:
                 self.failures += 1
 

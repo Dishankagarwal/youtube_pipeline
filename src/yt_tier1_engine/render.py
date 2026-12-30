@@ -820,9 +820,64 @@ def _normalize_remotion_audio(path: Path) -> None:
         normalized.unlink(missing_ok=True)
 
 
+class MediaHold(RuntimeError):
+    """An automatic release did not pass final media checks."""
+
+
+def _audio_levels(path: Path) -> tuple[float, float]:
+    report = _run(["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-i", str(path),
+                   "-vn", "-af", LOUDNORM + ":print_format=json", "-f", "null", "-"]).stderr
+    try:
+        levels = json.loads(report[report.rindex("{"):report.rindex("}") + 1])
+        loudness, peak = float(levels["input_i"]), float(levels["input_tp"])
+    except (KeyError, ValueError, TypeError) as error:
+        raise MediaHold("Unable to measure finished audio.") from error
+    if not math.isfinite(loudness) or not math.isfinite(peak):
+        raise MediaHold("Silent or invalid audio.")
+    return loudness, peak
+
+
+def check_release_media(path: Path, captions: Path, *, repair: bool) -> str:
+    """Bounded correction of the final mix. Keep the original until the replacement passes."""
+    try:
+        cues = _read_srt_captions(captions, FPS)
+    except ValueError as error:
+        raise MediaHold("Invalid caption timing.") from error
+    duration = _probe_duration(path)
+    if (not cues or not math.isfinite(duration) or duration <= 0
+            or cues[0]["startFrame"] > FPS * 5
+            or abs(cues[-1]["endFrame"] / FPS - duration) > 5
+            or any(not -1 <= b["startFrame"] - a["endFrame"] <= 10 * FPS
+                   for a, b in zip(cues, cues[1:]))):
+        raise MediaHold("Caption timing differs from the finished video.")
+
+    def acceptable(levels):
+        loudness, peak = levels
+        return -16 <= loudness <= -12 and peak <= -0.5
+
+    levels = _audio_levels(path)
+    if acceptable(levels):
+        return f"Audio {levels[0]:.1f} LUFS, captions aligned"
+    if not repair:
+        raise MediaHold("Approved master has unexpected audio levels.")
+    candidate = path.with_suffix(".repair.mp4")
+    try:
+        _run(["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-i", str(path),
+              "-c:v", "copy", "-af", LOUDNORM, "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+              "-movflags", "+faststart", "-y", str(candidate)])
+        _verify_final_video(candidate)
+        levels = _audio_levels(candidate)
+        if not acceptable(levels) or abs(_probe_duration(candidate) - duration) > .25:
+            raise MediaHold("Audio correction did not pass recheck.")
+        candidate.replace(path)
+    finally:
+        candidate.unlink(missing_ok=True)
+    return f"Corrected and rechecked audio at {levels[0]:.1f} LUFS"
+
+
 def _verify_final_video(path: Path) -> None:
     if not path.is_file() or path.stat().st_size < 1024:
-        raise RuntimeError("Final MP4 is missing or unexpectedly small.")
+        raise MediaHold("Final MP4 is missing or unexpectedly small.")
     result = _run(
         [
             "ffprobe",
@@ -838,11 +893,11 @@ def _verify_final_video(path: Path) -> None:
     try:
         streams = json.loads(result.stdout)["streams"]
     except (json.JSONDecodeError, KeyError, TypeError) as error:
-        raise RuntimeError("Unable to verify final MP4 streams.") from error
+        raise MediaHold("Unable to verify final MP4 streams.") from error
     video_streams = [stream for stream in streams if stream.get("codec_type") == "video"]
     audio_streams = [stream for stream in streams if stream.get("codec_type") == "audio"]
     if not video_streams or not audio_streams:
-        raise RuntimeError("Final MP4 must contain video and audio streams.")
+        raise MediaHold("Final MP4 must contain video and audio streams.")
     video = video_streams[0]
     if (
         video.get("width") != 1920
@@ -851,30 +906,30 @@ def _verify_final_video(path: Path) -> None:
         or video.get("codec_name") != "h264"
         or video.get("r_frame_rate") != "30/1"
     ):
-        raise RuntimeError("Final MP4 does not meet the 1080p/30fps H.264 output spec.")
+        raise MediaHold("Final MP4 does not meet the 1080p/30fps H.264 output spec.")
     if audio_streams[0].get("codec_name") != "aac":
-        raise RuntimeError("Final MP4 audio is not AAC.")
+        raise MediaHold("Final MP4 audio is not AAC.")
 
 
 def _verify_outputs(video_path: Path, captions_path: Path, thumbnails: list[Path]) -> None:
     _verify_final_video(video_path)
     if not captions_path.is_file() or captions_path.stat().st_size == 0:
-        raise RuntimeError("SRT captions are missing or empty.")
+        raise MediaHold("SRT captions are missing or empty.")
     if len(thumbnails) != 3:
-        raise RuntimeError("Exactly three thumbnail candidates are required.")
+        raise MediaHold("Exactly three thumbnail candidates are required.")
     for thumbnail in thumbnails:
         if not thumbnail.is_file():
-            raise RuntimeError(f"Thumbnail is missing: {thumbnail.name}")
+            raise MediaHold(f"Thumbnail is missing: {thumbnail.name}")
         try:
             from PIL import Image
 
             with Image.open(thumbnail) as image:
                 if image.format != "PNG" or image.width < 1280 or image.height < 720:
-                    raise RuntimeError(
+                    raise MediaHold(
                         f"Thumbnail must be a PNG of at least 1280x720: {thumbnail.name}"
                     )
         except OSError as error:
-            raise RuntimeError(f"Thumbnail is invalid: {thumbnail.name}") from error
+            raise MediaHold(f"Thumbnail is invalid: {thumbnail.name}") from error
 
 
 def preview_scene(

@@ -25,6 +25,19 @@ def topic(database, name, score=8):
         name, f"https://example.org/{name}", "rss", "summary", "evergreen", score, {"country": "US"})])[0]
 
 
+def test_preparation_history_counts_failures_and_consumed_scripts(database):
+    assert prep.preparation_stats(database)["requests_per_approval"] is None
+    for name, stage in (("old", "consumed"), ("current", "ready"), ("failed", "held")):
+        vid = topic(database, name)
+        prep._mark(database, vid, stage, "MissingSourceText" if stage == "held" else "")
+        with db._connect(database) as con:
+            con.execute("""INSERT INTO gemini_usage(day,task,model,video_id,retry,fallback,status)
+                        VALUES ('2026-01-01','draft','mock',?,0,0,?)""",
+                        (vid, "failed" if stage == "held" else "success"))
+    assert prep.preparation_stats(database) == dict(
+        requests=3, approved=2, requests_per_approval=1.5, holds={"MissingSourceText": 1})
+
+
 def save_sources(database, vid, *, readable=True):
     folder = database.parent / str(vid)
     folder.mkdir()

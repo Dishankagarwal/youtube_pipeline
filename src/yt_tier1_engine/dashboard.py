@@ -412,7 +412,8 @@ def _overview(state: DashboardState) -> dict[str, Any]:
         "counts": counts,
         "total": len(videos),
         "weekly": weekly.overview(state.database_path),
-        "reserve": {**preparation.overview(state.database_path, state.output_dir), "online": state.online},
+        "reserve": {**preparation.overview(state.database_path, state.output_dir),
+                    "online": state.online, "can_produce_week": True},
         "credentials": {
             "gemini": bool(os.environ.get("GEMINI_API_KEY")),
             "youtube": bool(os.environ.get("YOUTUBE_API_KEY")),
@@ -822,9 +823,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 job = self.state.jobs.submit("render-ready", None, render_ready, progress_action=render_ready)
                 self._send_json(202, {"job": job})
                 return
-            if path == "/api/actions/weekly":
+            if path in {"/api/actions/weekly", "/api/actions/produce-week"}:
+                from_reserve = path == "/api/actions/produce-week"
                 if payload.get("schedule") is not True:
                     raise ValueError("Explicit weekly scheduling authorization required.")
+                if from_reserve and payload.get("render") is not True:
+                    raise ValueError("Explicit rendering authorization required.")
                 week = weekly.overview(self.state.database_path)[0]["slot"]
                 shorts_count = payload.get("shorts", 0)
                 if type(shorts_count) is not int or shorts_count not in (0, 2, 3):
@@ -833,9 +837,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     raise ValueError("Refresh the dashboard to confirm this week's release times.")
 
                 def produce(progress=None):
-                    return weekly.run_weekly(self.state.database_path, self.state.config_path,
-                                             self.state.output_dir, progress, week=week, shorts_count=shorts_count,
-                                             rendered_only=True)
+                    try:
+                        return weekly.run_weekly(self.state.database_path, self.state.config_path,
+                                                 self.state.output_dir, progress, week=week,
+                                                 shorts_count=shorts_count,
+                                                 **({"from_reserve": True} if from_reserve else {"rendered_only": True}))
+                    finally:
+                        if os.getenv("STORYFOUNDRY_CLOUD_SYNC") == "1":
+                            try:
+                                _sync_preparation(self.state)
+                            except RuntimeError:
+                                pass
 
                 job = self.state.jobs.submit("weekly", None, produce, progress_action=produce)
                 self._send_json(202, {"job": job})

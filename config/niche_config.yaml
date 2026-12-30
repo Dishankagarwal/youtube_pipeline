@@ -5,6 +5,7 @@ niche:
 
 documentary:
   automation: true
+  verify_evidence: true
   words_per_minute: 165
   kokoro_words_per_minute: 186
   expand_short_drafts: true

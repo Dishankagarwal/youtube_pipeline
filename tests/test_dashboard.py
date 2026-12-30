@@ -434,6 +434,7 @@ class DashboardTests(unittest.TestCase):
     @patch("yt_tier1_engine.dashboard.preparation.render_ready")
     def test_reserve_render_guard(self, run):
         overview = self._request("/api/overview")[1]["reserve"]
+        self.assertTrue(overview["can_produce_week"])
         self.assertEqual(overview["targets"], {"discovered": 12, "researched": 12, "ready": 10})
         endpoint = "/api/actions/render-ready"
         self.assertEqual(self._request(endpoint, method="POST", payload={}, local_origin=False)[0], 403)
@@ -459,6 +460,21 @@ class DashboardTests(unittest.TestCase):
         status, data, _ = self._request(endpoint, method="POST", payload=payload)
         self.assertEqual(status, 202)
         self.assertFalse(data["job"]["retryable"])
+
+    @patch("yt_tier1_engine.dashboard.weekly.run_weekly")
+    def test_produce_week_is_explicit_and_bound_to_one_week(self, run):
+        endpoint = "/api/actions/produce-week"
+        current = self._request("/api/overview")[1]["weekly"][0]["slot"]
+        payload = {"schedule": True, "render": True, "week": current}
+        for wrong in ({"schedule": False}, {"render": False}, {"week": "old"}, {"shorts": 5}):
+            self.assertEqual(self._request(endpoint, method="POST", payload=payload | wrong)[0], 400)
+        self.assertEqual(self._request(endpoint, method="POST", payload=payload, local_origin=False)[0], 403)
+        run.assert_not_called()
+        run.return_value = {"scheduled": []}
+        self.assertEqual(self._request(endpoint, method="POST", payload=payload)[0], 202)
+        self.jobs.close()
+        self.assertTrue(run.call_args.kwargs["from_reserve"])
+        self.assertEqual(run.call_args.kwargs["week"], current)
 
     def test_manual_topic_duplicate_is_reported_as_conflict(self) -> None:
         status, response, _ = self._request(

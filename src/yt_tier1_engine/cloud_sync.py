@@ -99,8 +99,9 @@ def synchronize(database, output, vault=None):
             vault.write(store.RECEIPTS, json.dumps(sorted(consumed)).encode(), sha)
         store.consume(remote, consumed)
         counts = {k: len(v) for k, v in preparation.inventory(remote, root).items()}
+        stats = preparation.preparation_stats(remote)
     return {"counts": counts, "imported": imported, "updated_at": state["updated_at"],
-            "message": state["message"]}
+            "message": state["message"], "stats": stats}
 
 
 def dashboard_sync(database, output):

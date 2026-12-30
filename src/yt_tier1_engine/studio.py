@@ -402,6 +402,14 @@ def quality(folder, script, master=None):
     longest = streak = blank = 0
     issues, warnings = [], []
     shots = shot_summary(folder)
+    signatures = folder / "visuals" / "shot_signatures.json"
+    if signatures.exists():
+        try:
+            rejected = json.loads(signatures.read_text(encoding="utf8")).get("unresolved", [])
+            if rejected:
+                issues.append("Repeated or unusable footage remains in scenes " + ", ".join(map(str, rejected)))
+        except (OSError, ValueError, TypeError, AttributeError):
+            issues.append("Could not verify replacement shots")
     if shots.get("single_asset_scenes"):
         warnings.append(f"{shots['single_asset_scenes']} edited scenes use only one visual asset")
     if getattr(script, "creative_plan", None):

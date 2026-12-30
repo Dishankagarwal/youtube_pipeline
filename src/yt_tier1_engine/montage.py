@@ -193,6 +193,7 @@ def assemble(script, visuals, durations, folder, database, video_id, report):
 
     lengths = [durations[s.scene_id] for s in script.scenes if s.visual_type != "custom_chart"]
     manager = VisualManager(len(lengths), sum(lengths))
+    manager.remember_recent(folder)
     seen = set()
     for visual in visuals.values():
         if visual.media_path and visual.media_path.stem.startswith(("stock_", "commons_")):
@@ -227,6 +228,7 @@ def assemble(script, visuals, durations, folder, database, video_id, report):
         except (RuntimeError, BrokenPipeError) as exc:
             LOG.warning("Scene %s retaining original visual: %s", sid, exc)
             progress("Motion unavailable · retaining original visual")
+    manager.save_signatures(folder)
 
 
 def preview(run, sid):

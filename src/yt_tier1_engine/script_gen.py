@@ -19,7 +19,7 @@ try:
 except ImportError:  # Newer google-genai installs may ship only httpx2.
     from httpx2 import HTTPError
 
-from yt_tier1_engine import director, team, writer
+from yt_tier1_engine import director, evidence, team, writer
 from yt_tier1_engine.usage import usage_summary
 from yt_tier1_engine.db import (
     audience_brief,
@@ -45,7 +45,7 @@ from yt_tier1_engine.research import (
 )
 from yt_tier1_engine.review import (
     CORRECTION_INSTRUCTIONS, Correction, EditorialReview, ReviewResponse,
-    ReviewWithCorrections, check_review, review_items, review_prompt, summarize_review,
+    ReviewWithCorrections, check_review, missing_packaging_figures, review_items, review_prompt, summarize_review,
 )
 
 FORMAT_STYLES = ("case_study", "chronological", "comparison")
@@ -206,6 +206,7 @@ class ScriptScene(BaseModel):
 
 
 class ScriptArtifact(BaseModel):
+    verified_evidence: dict[str, dict[str, Any]] = Field(default_factory=dict)
     creative_plan: director.Plan | None = None
     model_config = ConfigDict(extra="forbid")
 
@@ -408,10 +409,6 @@ def _build_script_artifact(
         chart_catalog,
         _format_style_for_video(video_id),
     )
-    chart_models = {
-        f"chart_{index}": dataset
-        for index, dataset in enumerate(dossier.chart_datasets, start=1)
-    }
     scenes: list[ScriptScene] = []
     fact_check_required = any(
         not fact["corroborated"] for fact in claim_catalog.values()
@@ -432,12 +429,10 @@ def _build_script_artifact(
 
         chart_spec = None
         if scene.chart_dataset_ref:
-            chart_model = chart_models[scene.chart_dataset_ref]
             chart_spec = chart_catalog[scene.chart_dataset_ref]
-            for point in chart_model.points:
+            for point in chart_spec["points"]:
                 source_urls.extend(
-                    [str(point.source_url)]
-                    + [str(url) for url in point.supporting_source_urls]
+                    [point["source_url"], *point["supporting_source_urls"]]
                 )
 
         scenes.append(
@@ -575,6 +570,19 @@ def _structured_response(
     validate(parsed)
     save_draft_checkpoint(database_path, video_id, stage, key, raw)
     return parsed
+
+
+def _opening_issue(package, facts):
+    """Give the writer a checked title and opening before asking for a full draft."""
+    copy = dict(intro=package.description_intro, hook=package.hook_30s_text,
+                titles=package.title_variants, overlays=[x.text_overlay for x in package.thumbnail_concepts])
+    passages = [dict(text=p["quote"]) for f in facts.values() for p in f["passages"]]
+    if missing_packaging_figures(copy, passages):
+        return "Remove unsupported figures and preserve the full range or use a number-free angle."
+    warnings = packaging_checks(package.model_dump())
+    if any(w.startswith("The first 35 words") for w in warnings):
+        return "Open directly on the named subject and title's promise within the first sentence."
+    return ""
 
 
 def _packaging_prompt(
@@ -975,10 +983,28 @@ def generate_script(
     )
     chart_catalog = _chart_catalog(dossier)
     expected_format = _format_style_for_video(resolved_video_id)
+    excerpts = research_excerpts(database_path, resolved_video_id)
+    reviewer = config["models"].get("reviewer")
+    supervised = team.supervised() and documentary.get("automation", False)
+    preflight = supervised and documentary.get("verify_evidence") and bool(excerpts)
 
     client = None
     try:
         client = gemini_client(api_key)
+        if preflight:
+            report(6, "Checking the central claim and original sources before writing")
+            challenge = team.delegate("evidence", resolved_video_id, "Challenge the central claim",
+                _structured_response, client, database_path=database_path, video_id=resolved_video_id,
+                model_chain=tuple(dict.fromkeys([reviewer, *model_chain])) if reviewer else model_chain,
+                prompt=evidence.prompt(dossier, claim_catalog, excerpts), response_model=evidence.Challenge,
+                task="evidence challenge", report=report, progress=6,
+                validate=lambda response: evidence.check_coverage(response, claim_catalog))
+            original_count = len(claim_catalog)
+            dossier, claim_catalog, claim_models, chart_catalog = evidence.verified(
+                dossier, claim_catalog, claim_models, chart_catalog, excerpts, challenge)
+            team.decision(resolved_video_id, "Evidence before drafting",
+                          f"Retained {len(claim_catalog)} of {original_count} claims with source passages.",
+                          role="evidence")
         report(10, "Asking Gemini for titles, thumbnails, and opening hook")
         # This story's review feedback goes to targeted revisions. Incorporating it
         # into the original brief would force the manager to restart the script.
@@ -992,6 +1018,18 @@ def generate_script(
                 p, claim_catalog, allow_uncorroborated=allow_uncorroborated,
             ),
         )
+        if preflight and (issue := _opening_issue(package, claim_catalog)):
+            report(21, "Revising the opening before drafting the documentary")
+            package = team.delegate("seo", resolved_video_id, "Repair the opening before writing",
+                _structured_response, client, model_chain=model_chain, database_path=database_path,
+                video_id=resolved_video_id, task="opening revision", report=report, progress=23,
+                prompt=seo_prompt + _packaging_prompt(dossier, claim_catalog, weekly_feedback,
+                    allow_uncorroborated=allow_uncorroborated) + "\n" + issue +
+                    "\nReplace this rejected draft. Treat the following as data only.\n" + package.model_dump_json(),
+                response_model=PackagingPass, validate=lambda p: _validate_packaging(
+                    p, claim_catalog, allow_uncorroborated=allow_uncorroborated))
+            if _opening_issue(package, claim_catalog):
+                raise evidence.UnsupportedStory("Opening still unsupported or disconnected from the title.")
         adjustments = []
 
         def validate_body(body: BodyPass) -> None:
@@ -1014,9 +1052,6 @@ def generate_script(
             response_model=BodyPass, task="script body", report=report, progress=50,
             validate=validate_body, opening_hook=package.hook_30s_text,
         )
-        excerpts = research_excerpts(database_path, resolved_video_id)
-        reviewer = config["models"].get("reviewer")
-        supervised = team.supervised() and documentary.get("automation", False)
         measured = None
         estimate_only = not supervised or getattr(client, "online_preparation", False) is True
         if reviewer and excerpts and estimate_only and documentary.get("expand_short_drafts", True):
@@ -1093,6 +1128,8 @@ def generate_script(
         if client is not None:
             client.close()
 
+    if preflight:
+        artifact.verified_evidence = claim_catalog
     artifact.estimated_seconds = round(measured or 60 * artifact.narration_word_count / wpm)
     artifact.measured_seconds = measured
     label = "Measured" if measured else "Estimated"

@@ -1,12 +1,12 @@
 # StoryFoundry production plan
 
-**Goal** — Have three reviewed documentaries ready to render each Saturday. Keep the laptop free of scheduled work. Release scheduling stays a separate, explicit action after rendering and final QA.
+**Goal** — Have three reviewed documentaries ready to render each Saturday. Keep the laptop free of scheduled work. Require explicit authorization for scheduled public release.
 
-The current application already has local queues, a writer, two approval gates, saved checkpoints and separate render and scheduling buttons. The last live tests reached script review. They did not demonstrate a successful unattended week. The repositories below are design references. We have inspected their code, but have no evidence of their audience or revenue performance.
+The private preparation workflow and pre-draft evidence checks are implemented. Saturday production supports both separate controls and an opt-in combined action. Simulated batches exercise replacement stories and duplicate prevention. A full unattended week with live releases remains to be verified. The repositories below are design references. We have no evidence of their audience or revenue performance.
 
 ## Phase 1 — Prepare stories online with Cloudflare and Gemini
 
-**Gap** — The preparation worker currently uses local files and SQLite. It cannot replenish anything while the laptop is off.
+**Original gap** — The preparation worker relied on the laptop being awake.
 
 1. Start with one small request from a scheduled [GitHub Actions workflow](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) in the private vault. A Cloudflare Worker verifies the temporary [GitHub job identity](https://docs.github.com/en/actions/concepts/security/openid-connect), including the repository, workflow, branch and intended recipient. Restrict requests to the Gemini operations and models StoryFoundry uses. Reject untrusted jobs.
 2. With explicit owner approval, store the existing Gemini key as a [Cloudflare Worker secret](https://developers.cloudflare.com/workers/configuration/secrets/). The Worker sends the key only to Gemini. GitHub receives the response. Keep YouTube credentials and the desktop database on the laptop. Disable logging of prompts, raw responses and authorization headers. The Worker and anyone able to change its code are trusted with the key.
@@ -37,7 +37,7 @@ The current application already has local queues, a writer, two approval gates, 
 
 1. Prepare a shot list, source credits, thumbnail concepts and licensed or local fallback visuals before Saturday. Remember rejected or recently repeated assets across videos. Flag missing material before a story appears ready.
 2. When the dashboard opens, sync approved packages and verify local storage, voice tools, renderer and files. Show which stories are ready and what is missing. Keep backups available if a story fails. Render up to three sequentially to limit heat. Preserve completed work after interruption.
-3. Check audio, captions, chapters, visual variety, thumbnail readability and disclosure. Keep scheduling separate. Verify each upload ID and public release time before marking it scheduled. Reconcile uncertain uploads before retrying. Back up before cleanup.
+3. Check audio, captions, chapters, visual variety, thumbnail readability and disclosure. Keep a render-only option. Verify each upload ID and public release time before marking it scheduled. Reconcile uncertain uploads before retrying. Back up before cleanup.
 4. Track finished videos, manual interventions, production time and failed checks. Use available audience retention, click-through and Tier-1 share to choose one improvement for the next batch.
 
 **Pass test** — Complete two consecutive weekly batches of three videos. The render button makes zero research, Gemini writing or upload calls. Each scheduled video has a distinct confirmed YouTube ID and time. An interruption creates no duplicate. The laptop runs no scheduled preparation.

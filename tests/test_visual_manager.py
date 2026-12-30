@@ -22,6 +22,37 @@ def test_episode_wide_spacing_and_limit():
     assert manager.can_show("printer", 8)
 
 
+def test_recent_media_dedup_survives_renames_and_ignores_self(tmp_path):
+    first = tmp_path / "1/visuals"
+    first.mkdir(parents=True)
+    second = tmp_path / "2/visuals"
+    second.mkdir(parents=True)
+    Image.radial_gradient("L").save(first / "shot.png")
+    (first / "clip.mp4").write_bytes(b"clip A")
+    manager = VisualManager(1)
+    assert manager.fresh(first / "shot.png")
+    assert manager.fresh(first / "clip.mp4")
+    manager.save_signatures(first)
+    resume = VisualManager(1)
+    resume.remember_recent(first)
+    assert resume.fresh(first / "clip.mp4")
+    other = VisualManager(1)
+    other.remember_recent(second)
+    (second / "renamed.mp4").write_bytes(b"clip A")
+    assert not other.fresh(second / "renamed.mp4")
+    assert not other.fresh(first / "shot.png")
+    (second / "alternative.mp4").write_bytes(b"clip B")
+    assert other.fresh(second / "alternative.mp4")
+    clip = second / "stock_previous.mp4"
+    clip.write_bytes(b"clip A")
+    scene = SimpleNamespace(scene_id=7, visual_type="stock", key_takeaway="")
+    assert not other.plan(scene, 10, visuals.SceneVisual(7, clip, True), [], [], "", None, 30)
+    other.save_signatures(second)
+    assert json.loads((second / "shot_signatures.json").read_text())["unresolved"] == [7]
+    other.commit(7, [(0, second / "alternative.mp4")])
+    assert not other.unresolved
+
+
 def test_blank_duplicate_and_reworded_subject(tmp_path):
     manager = VisualManager(8)
     original = Image.radial_gradient("L").resize((700, 400))

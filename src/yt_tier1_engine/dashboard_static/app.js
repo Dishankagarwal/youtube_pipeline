@@ -355,18 +355,22 @@ $("#render-ready").onclick = async () => {
   await loadOverview();
 };
 
-$("#weekly-start").onclick = async () => {
+async function startBatch(combined) {
   $("#weekly-start").disabled = true;
+  $("#produce-week").disabled = true;
   try {
-    await request("/api/actions/weekly", {
-      method: "POST", body: JSON.stringify({schedule: true, week: $("#weekly-start").dataset.week,
+    await request(combined ? "/api/actions/produce-week" : "/api/actions/weekly", {
+      method: "POST", body: JSON.stringify({schedule: true, render: combined, week: $("#weekly-start").dataset.week,
         shorts: Number($("#weekly-shorts").value)}),
     });
   } catch (error) {
     showToast(error.message, true);
   }
   await loadOverview();
-};
+}
+
+$("#weekly-start").onclick = () => startBatch(false);
+$("#produce-week").onclick = () => startBatch(true);
 
 async function controlWeekly(job, command) {
   $("#weekly-stop").disabled = $("#weekly-pause").disabled = true;
@@ -408,13 +412,24 @@ function renderWeekly(rows, jobs, reserve) {
   const detail = online?.counts ? " · " + online.counts.ready + " approved online · " + online.imported + " newly imported" : "";
   const held = source.counts ? " · " + source.counts.held + " held for review" : "";
   $("#reserve-status").textContent = source.message + checked + detail + held;
+  const stats = online?.stats;
+  $("#reserve-report").hidden = !stats;
+  if (stats) {
+    $("#reserve-usage").textContent = stats.requests + " Gemini requests · " + stats.approved +
+      " scripts approved in total" + (stats.requests_per_approval == null ? "" :
+        " · " + stats.requests_per_approval + " requests per approval, including research and retries");
+    const labels = {MissingSourceText: "Source text unavailable", IncompleteReview: "Review incomplete",
+      ValueError: "Story failed validation"};
+    $("#reserve-holds").replaceChildren(...Object.entries(stats.holds).map(([reason, count]) =>
+      node("li", "", count + " held · " + (labels[reason] || reason || "Needs review"))));
+  }
   const next = reserve.ready.slice(0, 3);
   $("#reserve-stories").textContent = next.length ? "Next up · " + next.map(id =>
     "#" + id + " " + (state.videos.find(v => v.video_id === id)?.topic_title || "")).join(" · ") :
     "Waiting for a script that passes the evidence check.";
   $("#render-ready").disabled = active || !next.length;
   $("#render-ready").textContent = active && job.operation === "render-ready" ? "Rendering…" :
-    next.length ? "Render " + next.length + (next.length === 1 ? " video" : " videos") : "Render ready scripts";
+    next.length ? "Render only · " + next.length + (next.length === 1 ? " video" : " videos") : "Render only";
   $("#weekly-controls").hidden = $("#weekly-safety").hidden = !active;
   if (active) {
     const paused = ["paused", "pausing"].includes(job.control);
@@ -445,14 +460,28 @@ function renderWeekly(rows, jobs, reserve) {
   extra.onchange = () => renderWeekly(rows, jobs, reserve);
   const resume = left.some(r => r.video_id);
   const available = Math.min(reserve.rendered.length, left.length);
+  const combined = $("#produce-week");
+  const planned = Math.min(left.length, reserve.rendered.length + reserve.ready.length + left.filter(r => r.video_id).length);
+  const uncertain = left.some(r => r.phase === "uploading");
+  combined.disabled = active || syncing || !planned || uncertain;
+  combined.textContent = active ? "Production in progress" : syncing ? "Syncing approved stories…" :
+    uncertain ? "Check the unconfirmed upload in Studio" :
+    !left.length ? "Week complete" : !planned ? "Waiting for approved stories" :
+    (resume ? "Resume production" : "Render and schedule") + " · Up to " + planned + " public " +
+    (planned === 1 ? "release" : "releases");
+  if (!reserve.can_produce_week) {
+    combined.disabled = true;
+    combined.textContent = "Restart the dashboard server to enable Render and schedule";
+  }
   const shorts = Number(extra.value) && rows.some(r => r.phase === "scheduled" && Date.parse(r.slot) > Date.now());
-  button.disabled = active || !(resume || available || shorts);
+  button.disabled = active || uncertain || !(resume || available || shorts);
   button.textContent = active && job.operation === "weekly" ? "Scheduling…" : resume ? "Resume scheduling" :
     available ? "Schedule " + available + " rendered" : shorts ? "Schedule Shorts" :
       left.length ? "Schedule rendered videos" : "Week complete";
   const result = job?.result;
   const cleanup = result?.cleanup;
   const summary = [result?.analytics, result?.backup];
+  if (result?.scheduled?.length) summary.push("Scheduled #" + result.scheduled.join(", #"));
   if (result?.rendered?.length) summary.push("Rendered #" + result.rendered.join(", #") + " · No uploads");
   if (result?.failed?.length) summary.push("Render failed for #" + result.failed.join(", #"));
   if (result?.shorts) summary.push(result.shorts + " Shorts scheduled");

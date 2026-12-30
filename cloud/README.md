@@ -10,6 +10,8 @@ The private [StoryFoundry vault](https://github.com/Dishankagarwal/storyfoundry-
 
 A pass attempts up to six research assignments and two scripts. Only direct web sources are used. The runner estimates narration duration and leaves media rendering, voice synthesis and YouTube authorization to the laptop.
 
+The reviewer checks the central claim against saved article text before drafting. Missing evidence can trigger a bounded search of the queue and two RSS feeds. Consequential claims require two independent accounts. A held story stays out of the approved reserve. The dashboard shows reasons for holds and average requests per approved script under **Online preparation history**. A pass that reaches its internal time or request limit saves progress for the next run. Provider outages and failed saves still surface as errors.
+
 ## Operating limits
 
 - One run at a time. The job timeout is 15 minutes. Preparation checks its own ten-minute deadline between operations. At two runs per day the scheduled ceiling is 930 runner minutes in a 31-day month. Manual runs and other repositories consume additional allowance.

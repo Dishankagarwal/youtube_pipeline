@@ -74,6 +74,29 @@ def test_restart_review_import_and_consume(archive, tmp_path, monkeypatch):
     assert previous and db.get_dashboard_video(desktop, 2).status == "RENDERED"
 
 
+def test_hosted_pass_keeps_research_when_the_request_budget_runs_out(archive, tmp_path, monkeypatch):
+    monkeypatch.setattr(cloud_queue, "PASS_LIMIT", 1)
+    monkeypatch.setattr(preparation.ingest, "ingest_topics", cloud_check._discover)
+    monkeypatch.setattr(preparation.research, "research_video", cloud_check._research)
+
+    def draft(database_path, video_id, **kwargs):
+        for i in range(2):
+            with usage.track_request(database_path, model="test", task="test", video_id=video_id,
+                                     retry=False, fallback=False):
+                assert i == 0
+
+    monkeypatch.setattr(script_gen, "prepare_video", draft)
+    cloud_queue.run(archive, tmp_path / "limited")
+    status = cloud_store.restore(archive.files[cloud_store.HISTORY], tmp_path / "saved.db", tmp_path / "runs")
+    assert "Gemini request limit reached" in status["message"]
+    assert status["budget"]["reserved"] == 1
+    assert preparation.inventory(tmp_path / "saved.db", tmp_path / "runs")["researched"]
+    monkeypatch.setattr(preparation.research, "research_video", MagicMock(side_effect=AssertionError))
+    monkeypatch.setattr(script_gen, "prepare_video", cloud_check._draft)
+    cloud_queue.run(archive, tmp_path / "next")
+    assert preparation.inventory(tmp_path / "next/queue.db", tmp_path / "next/runs")["ready"]
+
+
 def test_invalid_state_cannot_overwrite_queue_or_local_files(archive, tmp_path, monkeypatch):
     monkeypatch.setattr(preparation, "refill", MagicMock(side_effect=AssertionError))
     archive.files[cloud_store.HISTORY] = b"unreadable"

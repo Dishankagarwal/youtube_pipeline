@@ -307,6 +307,39 @@ def test_uncertain_upload_never_repeated(batch, tmp_path):
     assert weekly.upload_yt.upload_video.call_count == 1
 
 
+def test_one_click_uses_only_ready_backups_and_skips_failed_audio(batch, tmp_path, monkeypatch):
+    from yt_tier1_engine import preparation, studio
+    database, service, _ = batch
+    ready = weekly._candidates(database)
+    with db._connect(database) as con:
+        con.execute("UPDATE videos SET status='SCRIPT_APPROVED' WHERE id>1")
+        for vid in ready:
+            con.execute("INSERT INTO preparation_items VALUES (?, 'ready', '', ?)", (vid, db._utc_now()))
+    monkeypatch.setattr(preparation, "inventory", lambda *a: {"rendered": [], "ready": ready})
+    monkeypatch.setattr(weekly, "ingest_topics", MagicMock(side_effect=AssertionError("discovery")))
+    monkeypatch.setattr(weekly.script_gen, "prepare_video", MagicMock(side_effect=AssertionError("writing")))
+    monkeypatch.setattr(studio, "quality", lambda *a: dict(issues=[], warnings=[], choice=2))
+    monkeypatch.setattr(weekly.render, "check_release_media", MagicMock(
+        side_effect=[weekly.render.MediaHold("Bad audio"), "OK", "OK", "OK"]))
+    def build(video_id, visual_models, **kwargs):
+        assert not visual_models
+        folder = tmp_path / str(video_id)
+        folder.mkdir()
+        (folder / "final.mp4").write_bytes(b"render")
+        db.transition_video(database, video_id, "RENDERED")
+    monkeypatch.setattr(weekly.render, "build_approved_video", build)
+    week = weekly.overview(database)[0]["slot"]
+    result = weekly.run_weekly(database, None, tmp_path, from_reserve=True, week=week)
+    assert result["scheduled"] == ready[1:]
+    assert result["held"] == [ready[0]]
+    assert service.videos.return_value.update.call_count == 3
+    assert [c.args[1] for c in weekly.upload_yt.upload_video.call_args_list] == ready[1:]
+    assert all(row["phase"] == "scheduled" for row in weekly.overview(database))
+    with pytest.raises(ValueError, match="No approved"):
+        weekly.run_weekly(database, None, tmp_path, from_reserve=True, week=week)
+    assert weekly.upload_yt.upload_video.call_count == 3
+
+
 def test_no_late_release(batch):
     _, service, _ = batch
     with pytest.raises(RuntimeError, match="past"):

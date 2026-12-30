@@ -58,8 +58,10 @@ Optional settings in your local `.env`
 
 The optional [online workflow](cloud/README.md) checks the private vault
 twice daily when enabled. It can prepare stories while the laptop is off.
-The dashboard can import reviewed scripts when opened. Video rendering and
-YouTube scheduling remain separate local actions.
+The dashboard can import reviewed scripts when opened. Rendering and
+YouTube scheduling start only on the laptop with an explicit dashboard action.
+Expand **Online preparation history** to see lifetime Gemini requests, approvals,
+average requests per approval (including retries and discovery) and reasons for holds.
 
 The worker targets 12 discovered topics, 12 researched stories and 10 approved
 scripts in separate queues. There is no Windows scheduler. Signing in, opening
@@ -79,15 +81,40 @@ the next pass. The targets depend on usable sources, quota and time online.
 Preparing a story can generate local voice tracks to check timing. This task
 never renders a full video, authorizes YouTube, reserves slots or uploads.
 
+### How the evidence review works
+
+In supervised preparation, `documentary.verify_evidence` enables a review
+before writing. Direct research tries related coverage from the queue and
+up to two RSS feeds. A feed summary alone cannot qualify a story. The reviewer
+checks the central claim, quotes, dates, scope, units and uncertainty. For
+claims flagged consequential the reviewer needs independent accounts. The
+code also checks publishers, reported origins and overlapping text. These
+checks are estimates of independence and can miss syndicated material.
+
+Unsupported details and incomplete charts are left out of the writing brief.
+An unsupported central claim puts the story on hold. The manager can request
+one new opening before writing the body. The saved script includes the
+accepted evidence and passages. Existing manual scripts keep their original
+citations. Automated reviews can still miss context or reject valid paraphrases.
+
 ## Saturday production
 
 Start the local dashboard with `python -m yt_tier1_engine dashboard`. In Discover,
-choose **Render** to render up to three prepared scripts from the local queue.
-It makes no Gemini calls for discovery, scripts or shot planning. Optional
-media providers can still be used during rendering. If there are no ready
-scripts, the button stays disabled. **Schedule** is a separate action for
-finished videos. It authorizes private uploads to StoryFoundry and subsequent
-public releases. Unfilled slots stay open. The week resets on Saturday in India. Sunday at
+check the times in **Production queue**. **Render and schedule** authorizes
+up to three public releases. It uses finished videos first, then approved
+scripts, one at a time. It skips discovery, writing and Gemini shot planning.
+Optional media providers can still be used during rendering. The combined
+action checks caption coverage and audio, tries one correction on an
+unapproved mix, and checks visual variety and thumbnail readability. The
+editor compares new stock photos and clips to the last three available
+shot records. A failed check can move the slot to another ready story.
+Each passing video uploads privately with captions and a thumbnail before
+YouTube schedules public release. The app checks the returned release time.
+
+For a local preview choose **Render only**. To release finished videos
+without starting more renders use **Schedule rendered videos**. Neither
+opening the dashboard nor syncing commits a release. Unfilled slots stay
+open. The week resets on Saturday in India. Sunday at
 11 am and Tuesday and Thursday at 5 pm follow New York daylight saving time.
 Missed slots close. Midweek starts fill the remaining slots only.
 
@@ -99,8 +126,8 @@ while the job runs. Closing the lid or stopping the server can interrupt it.
 The preparation worker selects scored audience briefs, discovers more when needed
 and uses the existing model fallback and usage controls. It requires supported reviewer
 findings for packaging and every scene, checks originality, streams, thumbnail
-files and caption alignment, and allows single-source claims checked against
-excerpts. Automated checks can still miss errors. Use the manual path for
+files and caption alignment, and allows lower-risk single-source claims
+with explicit attribution. Use the manual path for
 anything requiring human review or different audience or disclosure settings.
 Weekly uploads declare general audience and synthetic media.
 

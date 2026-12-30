@@ -121,9 +121,9 @@ def _prepare_metadata(
     if script_urls:
         generated_sources = "\n\nSources:\n" + "\n".join(f"- {url}" for url in script_urls)
         description = description.removesuffix(generated_sources).rstrip()
-    source_urls = list(dict.fromkeys(
-        [*script_urls, *(dossier.get("source_urls") or [])]
-    ))
+    # A checked brief may have explicitly removed unreliable dossier sources.
+    source_urls = list(dict.fromkeys(script_urls if script.get("verified_evidence") else
+                                    [*script_urls, *(dossier.get("source_urls") or [])]))
     licenses = get_asset_licenses(database_path, video_id)
     credits = []
     for item in licenses:

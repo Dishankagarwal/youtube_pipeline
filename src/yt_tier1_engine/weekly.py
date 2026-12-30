@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from . import db, maintenance, render, script_gen, upload_yt, team, supervisor
 from .ingest import ingest_topics
+from .evidence import UnsupportedStory
 from .job_control import checkpoint, Stopped
 from .vault import BACKUP_SAVED, backup
 
@@ -116,8 +117,12 @@ def _schedule(service, channel, youtube_id, slot, title):
         raise RuntimeError("Schedule unconfirmed. Check Studio.")
 
 
-def _produce(database, config, output, vid, report):
+def _produce(database, config, output, vid, report, *, from_reserve=False):
     state = db.get_upload_record(database, vid)["status"]
+    if from_reserve:
+        if state not in {"SCRIPT_APPROVED", "RENDERED", "QA_APPROVED"}:
+            raise RuntimeError("Production requires a reviewed reserve story.")
+        config = None  # The saved storyboard is final. No writing or visual model calls.
     if state in {"DISCOVERED", "RESEARCHED"}:
         if supervisor.requires_editorial_review(db.get_dashboard_video(database, vid).topic_title):
             reason = "Attack research excluded from automatic production."
@@ -153,6 +158,12 @@ def _produce(database, config, output, vid, report):
     captions = folder / "captions.srt"
     team.delegate("judge", vid, "Verify streams, captions and thumbnails", render._verify_outputs,
                   folder / "final.mp4", captions, [folder / f"thumbnail_{i}.png" for i in (1, 2, 3)])
+    if from_reserve:
+        report(82, "Checking caption coverage, loudness and peak audio")
+        media = team.delegate("sound", vid, "Measure and correct the finished mix",
+                              render.check_release_media, folder / "final.mp4", captions,
+                              repair=state == "RENDERED")
+        team.decision(vid, "Audio QA", media, role="judge")
     if not upload_yt._chapters([s.model_dump() for s in script.scenes], captions):
         team.decision(vid, "Gate 2", "Hold for caption or chapter timing review.", "held", "judge")
         _mark(database, vid, "held", "Review caption alignment or chapter timing")
@@ -198,7 +209,7 @@ def recover(action, report, vid=None, *, slot=None):
                          or getattr(cause, "code", None) in (408, 429, 500, 502, 503, 504)
                          or "timed out" in str(error).lower())
             daily = str(error).startswith("Daily Gemini limit reached") and "(0/0)" not in str(error)
-            if isinstance(error, IncompleteReview) or attempt == 2 or not (
+            if isinstance(error, (IncompleteReview, UnsupportedStory, render.MediaHold)) or attempt == 2 or not (
                     temporary or isinstance(error, ValueError) or (daily and slot)):
                 raise
             delay = (30, 120)[attempt] if temporary else 1
@@ -216,10 +227,14 @@ def recover(action, report, vid=None, *, slot=None):
                 time.sleep(1)
 
 
-def produce_one(database, config, output, vid, report, *, slot=None):
+def produce_one(database, config, output, vid, report, *, slot=None, from_reserve=False):
     try:
-        return recover(lambda: _produce(database, config, output, vid, report),
+        return recover(lambda: _produce(database, config, output, vid, report, from_reserve=from_reserve),
                        lambda message: report(1, message), vid, slot=slot)
+    except (render.MediaHold, UnsupportedStory) as exc:
+        team.decision(vid, "Automatic review", str(exc), "held", "judge")
+        _mark(database, vid, "held", str(exc))
+        return None
     except script_gen.MissingSourceText:
         reason = "No readable source excerpts for Gate 1. Skipped packaging and writing."
         team.decision(vid, "Gate 1", reason, "held", "judge")
@@ -262,7 +277,9 @@ def local_test(database, config, output, vid, report):
 
 
 def run_weekly(database, config, output, progress=None, *, week=None, shorts_count=0,
-               rendered_only=False):
+               rendered_only=False, from_reserve=False):
+    if from_reserve and (rendered_only or not week):
+        raise ValueError("Confirm a specific production week for the reserve.")
     if type(shorts_count) is not int or shorts_count not in (0,2,3):
         raise ValueError("Select 0, 2 or 3 Shorts per documentary.")
     if week and week != overview(database)[0]["slot"]:
@@ -272,7 +289,8 @@ def run_weekly(database, config, output, progress=None, *, week=None, shorts_cou
     previous = awake(0x80000001) if awake else None
     try:
         with team.supervise(database) as outcome:
-            result = _run(database, config, output, progress, shorts_count, rendered_only=rendered_only)
+            result = _run(database, config, output, progress, shorts_count,
+                          rendered_only=rendered_only, from_reserve=from_reserve)
             outcome["decision"] = f"{len(result['held'])} held for review. {result['backup']}"
             if result["shorts_review"]:
                 outcome["decision"] += f" Review Shorts for {result['shorts_review']}."
@@ -284,21 +302,33 @@ def run_weekly(database, config, output, progress=None, *, week=None, shorts_cou
             awake(previous)
 
 
-def _run(database, config, output, progress, shorts_count=0, *, rendered_only=False):
+def _run(database, config, output, progress, shorts_count=0, *, rendered_only=False, from_reserve=False):
     progress = progress or (lambda p, m: None)
     rows = overview(database)
     pending = [row for row in rows if row["phase"] not in {"scheduled", "closed"}]
-    if rendered_only:
+    reserve_mode = rendered_only or from_reserve
+    if reserve_mode:
         from .preparation import inventory
-        candidates = inventory(database, output)["rendered"]
+        queues = inventory(database, output)
+        candidates = queues["rendered"] + (queues["ready"] if from_reserve else [])
         reserved = [r for r in pending if r["video_id"] is not None]
         for row in reserved:
+            if row["phase"] == "uploading":
+                raise RuntimeError(f"Check #{row['video_id']} in Studio. Previous upload unconfirmed. No duplicate sent.")
+            if from_reserve and row["phase"] != "processing":
+                with db._connect(database) as con:
+                    if not con.execute("SELECT 1 FROM preparation_items WHERE video_id=? AND stage='ready'",
+                                       (row["video_id"],)).fetchone():
+                        raise RuntimeError("Earlier release requires separate review before this batch.")
+                continue
             if row["phase"] not in {"uploading", "processing"} and (
                 db.get_upload_record(database, row["video_id"])["status"] not in {"RENDERED", "QA_APPROVED"}
             ):
                 raise RuntimeError("An earlier release still needs production. No new work started.")
         pending = reserved + [r for r in pending if r["video_id"] is None][:len(candidates)]
         if not pending and not (shorts_count and any(r["phase"] == "scheduled" for r in rows)):
+            if from_reserve:
+                raise ValueError("No approved reserve stories with available release slots.")
             raise ValueError("No rendered videos with available release slots.")
     held = []
     discovered = False
@@ -314,7 +344,7 @@ def _run(database, config, output, progress, shorts_count=0, *, rendered_only=Fa
         team.decision(None, "Performance feedback", analytics or "No analytics returned",
                       "warning" if not analytics or "unavailable" in analytics else "completed")
         progress(4, analytics)
-        if not rendered_only:
+        if not reserve_mode:
             candidates = _candidates(database)
     for index, row in enumerate(pending):
         checkpoint()
@@ -329,7 +359,10 @@ def _run(database, config, output, progress, shorts_count=0, *, rendered_only=Fa
         while row["phase"] != "processing":
             checkpoint()
             if vid is None:
-                if not rendered_only and not candidates and not discovered and len(held) < 3:
+                if from_reserve and (not candidates or len(held) >= 3):
+                    row.update(video_id=None, phase="open", detail="")
+                    break
+                if not reserve_mode and not candidates and not discovered and len(held) < 3:
                     discovered = True
                     recover(lambda: team.delegate("trends", None, "Discover new topics", ingest_topics,
                                   database_path=database, config_path=config, limit=10,
@@ -349,8 +382,11 @@ def _run(database, config, output, progress, shorts_count=0, *, rendered_only=Fa
             team.decision(vid, "Assign production", f"Prepare release for {slot}.")
             if rendered_only and db.get_upload_record(database, vid)["status"] not in {"RENDERED", "QA_APPROVED"}:
                 raise RuntimeError("Rendered video state changed. No new production started.")
-            script = produce_one(database, config, output, vid, report, slot=slot)
+            script = produce_one(database, config, output, vid, report, slot=slot, from_reserve=from_reserve)
             if script is None:
+                if from_reserve:
+                    from . import preparation
+                    preparation._mark(database, vid, "held", "Automatic release checks failed")
                 held.append(vid)
                 vid = None
                 continue
@@ -368,6 +404,8 @@ def _run(database, config, output, progress, shorts_count=0, *, rendered_only=Fa
                                    tags=[script.selected_title, "technology", "documentary"], require_attachments=True)
             _mark(database, vid, "processing")
             break
+        if vid is None:
+            continue
         report(94, "Waiting for YouTube processing and English captions")
         youtube_id = db.get_upload_record(database, vid)["youtube_video_id"]
         title = script_gen.ScriptArtifact.model_validate_json(db.get_script_package(database, vid)).selected_title
@@ -375,9 +413,10 @@ def _run(database, config, output, progress, shorts_count=0, *, rendered_only=Fa
                       _schedule, service, channel, youtube_id, slot, title)
         _mark(database, vid, "scheduled", youtube_id)
         row.update(video_id=vid, phase="scheduled", detail=youtube_id)
-    if pending:
+    completed = [row for row in pending if row["phase"] == "scheduled"]
+    if completed:
         with team.assignment("judge", None, "Reconcile the manager's release slots") as check:
-            count = supervisor.verify_schedule(database, pending)
+            count = supervisor.verify_schedule(database, completed)
             check["decision"] = f"Verified {count} distinct scheduled YouTube IDs against the manager's plan."
     short_total = 0
     shorts_review = []
@@ -408,9 +447,10 @@ def _run(database, config, output, progress, shorts_count=0, *, rendered_only=Fa
     with team.assignment("storage", None, "Archive weekly deliverables") as archive:
         saved = backup(database, output, rows)
         archive.update(status="completed" if saved == BACKUP_SAVED else "warning", decision=saved)
-    result = {"held": held, "backup": saved, "analytics": analytics, "shorts": short_total,
+    result = {"held": held, "scheduled": [row["video_id"] for row in completed],
+              "backup": saved, "analytics": analytics, "shorts": short_total,
               "shorts_review": shorts_review}
-    if pending and saved == BACKUP_SAVED:
+    if completed and saved == BACKUP_SAVED:
         progress(99, "Verifying finished videos and clearing temporary clips")
         try:
             result["cleanup"] = team.delegate("storage", None, "Clean verified temporary files",

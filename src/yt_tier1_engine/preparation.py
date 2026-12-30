@@ -6,7 +6,9 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import db, director, ingest, job_control, research, script_gen, supervisor, team
+from . import automation, db, director, ingest, job_control, research, script_gen, supervisor, team
+from .evidence import UnsupportedStory
+from .usage import RequestLimitReached
 
 TARGETS = {"discovered": 12, "researched": 12, "ready": 10}
 MINIMUMS = {"discovered": 10, "researched": 10, "ready": 7}
@@ -79,6 +81,20 @@ def inventory(database, output):
                 except OSError:
                     continue
     return queues
+
+
+def preparation_stats(database):
+    """Count work over the lifetime of this queue, including consumed and failed attempts."""
+    with db._connect(database) as con:
+        requests = con.execute("SELECT COUNT(*) FROM gemini_usage").fetchone()[0]
+        approved = con.execute(
+            "SELECT COUNT(*) FROM preparation_items WHERE stage IN ('ready','consumed')"
+        ).fetchone()[0]
+        holds = con.execute("""SELECT detail,COUNT(*) AS n FROM preparation_items
+            WHERE stage='held' GROUP BY detail ORDER BY n DESC, detail""").fetchall()
+    return dict(requests=requests, approved=approved,
+                requests_per_approval=round(requests / approved, 1) if approved else None,
+                holds={row["detail"]: row["n"] for row in holds})
 
 
 def overview(database, output):
@@ -201,10 +217,14 @@ def _replenish(database, config, output, notify, persist):
                             script_gen.prepare_video(video_id=vid, progress_callback=report, **common)
                             persist()
                             break
+                        except (UnsupportedStory, automation.IncompleteReview):
+                            raise
                         except ValueError:
                             if attempt == 2:
                                 raise
                 _finish(database, config, output, vid, report)
+            except UnsupportedStory as error:
+                _hold(database, vid, str(error))
             except (ValueError, research.MissingSourceText) as error:
                 _hold(database, vid, team.failure_summary(error))
         elif ("researched" in active
@@ -227,7 +247,7 @@ def _replenish(database, config, output, notify, persist):
     return "Preparation pass complete. Any shortages carry over to the next run."
 
 
-def refill(database, config, output, *, persist=lambda: None):
+def refill(database, config, output, *, persist=lambda: None, bounded_pass=False):
     """Claim a time-limited lease so two checks cannot overlap."""
     owner = uuid.uuid4().hex
     with db._connect(database) as con:
@@ -249,7 +269,14 @@ def refill(database, config, output, *, persist=lambda: None):
     message = "Interrupted. Saved progress will resume on the next run."
     try:
         with team.supervise(database, task="Prepare the script reserve", batch=owner) as outcome:
-            message = _replenish(database, config, output, notify, persist)
+            try:
+                message = _replenish(database, config, output, notify, persist)
+            except (RequestLimitReached, job_control.Stopped) as error:
+                if not bounded_pass:
+                    raise
+                limit = "Gemini request" if isinstance(error, RequestLimitReached) else "Time"
+                message = f"{limit} limit reached. Saved progress will resume next run."
+                outcome["status"] = "warning"
             outcome["decision"] = message
         return True
     except Exception as exc:
