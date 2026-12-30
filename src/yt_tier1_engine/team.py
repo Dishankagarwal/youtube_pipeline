@@ -16,7 +16,7 @@ ROLES = {
     "trends": ("Trend analyst", "Research", "Feeds", "1.0"),
     "audience": ("Audience analyst", "Research", "Gemini", "1.0"),
     "research": ("Researcher", "Research", "Gemini", "1.0"),
-    "writer": ("Scriptwriter", "Creative", "Gemini", "1.0"),
+    "writer": ("Scriptwriter", "Creative", "Gemini", "2.0"),
     "evidence": ("Fact checker", "Research", "Gemini + local", "1.1"),
     "director": ("Creative director", "Creative", "Gemini + local", "2.0"),
     "visual": ("Visual manager", "Creative", "Local 3D + assets + optional FLUX", "2.0"),
@@ -139,14 +139,14 @@ BRIEFS = {
 }
 
 
-def brief(*roles):
+def brief(*roles, exclude_video=None):
     """Share only the relevant editorial guidance with each model call."""
     base = " ".join(BRIEFS[role] for role in roles) + " "
     context = _current.get()
     if not context:
         return base
     with db._connect(context[0]) as con:
-        notes = supervisor.guidance(con, roles)
+        notes = supervisor.guidance(con, roles, exclude_video=exclude_video)
     if notes:
         base += "Supervisor instructions for this assignment. " + " ".join(notes) + " "
     return base
@@ -154,6 +154,26 @@ def brief(*roles):
 
 _current = ContextVar("production_manager", default=None)
 _cooldowns = ContextVar("provider_cooldowns", default=None)
+
+
+def writer_retry(vid):
+    """Request the exact correction for this story within the existing retry budget."""
+    context = _current.get()
+    if not context:
+        return ""
+    database, batch = context
+    with db._connect(database) as con:
+        rows = con.execute("""
+            SELECT s.lesson FROM agent_work w JOIN supervisor_reviews s ON s.work_id=w.id
+            WHERE w.batch=? AND w.video_id=? AND w.role='writer' AND w.status='failed'
+            ORDER BY w.id DESC LIMIT 2
+        """, (batch, vid)).fetchall()
+    if not rows:
+        return ""
+    correction = supervisor.LESSONS.get(rows[0][0])
+    if not correction:
+        return ""
+    return f"Priority correction for attempt {len(rows)+1}. {correction.instruction} "
 
 
 def available_first(models):
@@ -210,18 +230,21 @@ def supervised():
 
 
 @contextmanager
-def supervise(database):
+def supervise(database, *, task="Coordinate weekly production", batch=None):
     # A new weekly run owns the single dashboard worker. Previous work can
     # remain open if the machine lost power in the middle of an assignment.
     with db._connect(database) as con:
-        con.execute("""UPDATE agent_work SET status='interrupted', finished_at=?,
-                       decision='Previous session ended before reporting completion'
-                       WHERE status='running'""", (db._utc_now(),))
+        if task == "Coordinate weekly production":
+            con.execute("""UPDATE agent_work SET status='interrupted', finished_at=?,
+                           decision='Previous session ended before reporting completion'
+                           WHERE status='running' AND batch NOT IN (
+                              SELECT owner FROM preparation_worker WHERE owner IS NOT NULL AND expires>?
+                           )""", (db._utc_now(), time.time()))
         supervisor.backfill(con)
-    token = _current.set((database, uuid.uuid4().hex))
+    token = _current.set((database, batch or uuid.uuid4().hex))
     cooldowns = _cooldowns.set({})
     try:
-        with assignment("manager", None, "Coordinate weekly production") as outcome:
+        with assignment("manager", None, task) as outcome:
             yield outcome
     finally:
         _cooldowns.reset(cooldowns)
@@ -252,6 +275,11 @@ def assignment(role, vid, task):
     except Exception as exc:
         # Provider exceptions can contain request URLs or credentials.
         outcome.update(status="failed", decision=failure_summary(exc))
+        if role == "writer" and isinstance(exc, ValueError):
+            from .writer import failure_code
+            code = failure_code(exc)
+            outcome["lesson"] = code
+            outcome["decision"] += " · " + supervisor.LESSONS[code].instruction
         raise
     finally:
         with db._connect(database) as con:
@@ -294,6 +322,11 @@ def evaluate_script(vid, script):
         reason = "Originality checks require review"
     elif not review or review.status != "checked":
         reason = "Evidence review incomplete or flagged"
+        if review and review.findings:
+            flagged = ["packaging" if f.scene_id == 0 else str(f.scene_id)
+                       for f in review.findings if f.verdict != "supported"]
+            if flagged:
+                reason += " (" + ", ".join(flagged) + ")"
     elif len(review.findings) != len(scenes) + 1 or {f.scene_id for f in review.findings} != scenes | {0}:
         reason = "Incomplete or duplicate review coverage"
     elif any(f.verdict != "supported" for f in review.findings):

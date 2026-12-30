@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from yt_tier1_engine.db import get_script_package, uploaded_videos
-from yt_tier1_engine.ingest import MARKETS
+from yt_tier1_engine.ingest import MARKETS, SAMPLE_HEADER
 from yt_tier1_engine.job_control import Stopped, checkpoint
 from yt_tier1_engine.packaging_judge import packaging_checks
 from yt_tier1_engine.upload_yt import youtube_credentials
@@ -20,7 +20,6 @@ METRICS = (
     "averageViewPercentage,subscribersGained"
 )
 TIER_ONE = frozenset(MARKETS)
-SAMPLE_HEADER = "# Sample YouTube feedback"
 
 
 @dataclass(frozen=True)

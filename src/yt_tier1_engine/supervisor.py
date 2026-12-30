@@ -1,8 +1,19 @@
 """Independent production oversight. Only fixed coaching rules can enter a prompt."""
+import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 
 from . import channel_analyst, db
+
+
+def requires_editorial_review(title):
+    """Keep attack research out of automated documentary production."""
+    return bool(re.search(
+        r"\b(?:cryptanalysis|cryptanalytic|(?:collision|preimage|key[- ]recovery) attacks?|"
+        r"encryption paper|privilege escalation|remote code execution|memory corruption|"
+        r"unauthorized exfiltration|root without a password)\b",
+        title, re.IGNORECASE,
+    ))
 
 
 @dataclass(frozen=True)
@@ -12,6 +23,25 @@ class Lesson:
 
 
 LESSONS = {
+    "scene_count": Lesson(("writer",),
+        "The previous draft had the wrong scene count. Return 8–24 separate scene objects. "
+        "Use four acts with four scenes each. Count them again before returning. "
+        "Split explanations at sentence boundaries. Keep every claim supported."),
+    "direction_notes": Lesson(("writer",),
+        "Leave direction out of the script response. The creative director will supply the shot list "
+        "and stage notes after approval. If present, sound must fit 120 characters and transition 180."),
+    "scene_fields": Lesson(("writer",),
+        "Check each scene. Include spoken narration, a visual_brief, a 3–8 word headline and a 1–20 word takeaway. "
+        "Use a single 2–4 word search phrase for stock_video and null for other types. "
+        "Only custom_chart takes a chart_dataset_ref and it must exist in the catalog."),
+    "opening_hook": Lesson(("writer",),
+        "Start scene 1 with the exact hook_30s_text including punctuation, without a preamble, "
+        "and include its hook_fact_ref. Continue the story immediately after that sentence."),
+    "visual_balance": Lesson(("writer",),
+        "Balance spoken duration, not the number of shots. Allocate 40–60% of the words to stock_video "
+        "and the rest to the other visual types. Preserve all chart evidence."),
+    "script_format": Lesson(("writer",),
+        "Copy the requested format_style exactly. Do not choose a different format for this story."),
     "sources": Lesson(("trends", "audience", "research", "writer", "evidence"),
         "A prior evidence check failed. Prefer a narrow decision with primary excerpts. "
         "For each claim preserve the original units, date, denominator and forecast status. "
@@ -123,6 +153,10 @@ def classify(role, task, status, detail):
     if role in ("visual", "director"):
         return "coverage"
     if "ValueError" in detail or "ValidationError" in detail or "IncompleteReview" in detail:
+        if role == "writer" and ("scenes (too_short)" in detail or "scenes (too_long)" in detail):
+            return "scene_count"
+        if role == "writer" and ".direction." in detail:
+            return "direction_notes"
         return {"writer": "structure", "seo": "packaging", "evidence": "sources",
                 "research": "sources", "audience": "discovery"}.get(role, "")
     return ""
@@ -150,7 +184,7 @@ def backfill(con):
         review(con, *row)
 
 
-def active_lessons(con):
+def active_lessons(con, *, exclude_video=None):
     """Retire lessons after three clean subsequent runs of that stage or 30 days."""
     active = {}
     passes = {}
@@ -161,10 +195,13 @@ def active_lessons(con):
         WHERE w.finished_at>=? ORDER BY w.id DESC LIMIT 500
     """, (since,))
     for role, task, batch, vid, verdict, code in rows:
+        if exclude_video is not None and vid == exclude_video:
+            continue
         if code in LESSONS and len(passes.get(code, ())) < 3:
             active.setdefault(code, vid)
         if verdict == "passed":
-            cleared = ("sources", "packaging", "structure", "chart") if task == "Gate 1" else (
+            cleared = ("sources", "packaging", "structure", "chart", "scene_count", "direction_notes",
+                       "scene_fields", "opening_hook", "visual_balance", "script_format") if task == "Gate 1" else (
                 "coverage", "timing", "duration")
         elif verdict == "observed":
             cleared = {"storage": ("storage",), "publisher": ("release",),
@@ -176,10 +213,10 @@ def active_lessons(con):
     return active
 
 
-def guidance(con, roles):
+def guidance(con, roles, *, exclude_video=None):
     """Bound context, keep operational detail local, never quote raw web or model outputs."""
     notes = []
-    for code in active_lessons(con):
+    for code in active_lessons(con, exclude_video=exclude_video):
         lesson = LESSONS[code]
         if code not in {"release", "storage"} and set(roles).intersection(lesson.roles):
             notes.append(lesson.instruction)

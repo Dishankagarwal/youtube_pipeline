@@ -1,0 +1,11 @@
+{
+  "name": "storyfoundry-gemini-gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test gateway.test.js",
+    "build": "esbuild gateway.js --bundle --format=esm --platform=browser --target=es2022 --minify --outfile=../../data/cloud/gateway.mjs"
+  },
+  "dependencies": {"jose": "6.3.1"},
+  "devDependencies": {"esbuild": "0.28.2"}
+}

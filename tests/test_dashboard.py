@@ -5,13 +5,12 @@ import threading
 import time
 import unittest
 from functools import partial
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from unittest.mock import patch
 
-from yt_tier1_engine.dashboard import DashboardHandler, DashboardState, JobManager, _backup_database
+from yt_tier1_engine.dashboard import DashboardHandler, DashboardServer, DashboardState, JobManager, _backup_database
 from yt_tier1_engine.db import (
     create_topic_video,
     get_dashboard_video,
@@ -38,7 +37,7 @@ class DashboardTests(unittest.TestCase):
             output_dir=self.output_dir,
             jobs=self.jobs,
         )
-        self.server = ThreadingHTTPServer(
+        self.server = DashboardServer(
             ("127.0.0.1", 0),
             partial(DashboardHandler, state=state),
         )
@@ -86,6 +85,25 @@ class DashboardTests(unittest.TestCase):
         content_type = response.headers.get("Content-Type", "")
         parsed_body = json.loads(raw_body) if "application/json" in content_type else raw_body
         return response.status, parsed_body, dict(response.headers.items())
+
+    @patch("yt_tier1_engine.cloud_sync.dashboard_sync")
+    def test_stories_sync_is_opt_in_and_same_origin(self, sync):
+        path = "/api/actions/sync-stories"
+        with patch.dict("os.environ", STORYFOUNDRY_CLOUD_SYNC="0"):
+            self.assertEqual(self._request(path, method="POST", payload={})[0], 400)
+        with patch.dict("os.environ", STORYFOUNDRY_CLOUD_SYNC="1"):
+            self.assertEqual(self._request(path, method="POST", payload={}, local_origin=False)[0], 403)
+            self._request("/api/overview")
+            sync.assert_not_called()
+            sync.return_value = {"imported": 1, "message": "Ready"}
+            self.assertEqual(self._request(path, method="POST", payload={})[0], 202)
+            for _ in range(20):
+                online = self._request("/api/overview")[1]["reserve"]["online"]
+                if online == sync.return_value:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(online, sync.return_value)
+            sync.assert_called_once_with(self.database_path, self.output_dir)
 
     def test_health_checks_only_local_presence_and_never_echoes_secrets(self):
         client = self.database_path.parent / "private-client.json"
@@ -173,6 +191,11 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(team["history"], [])
         self.assertIn("director", {row["role"] for row in team["roster"]})
+
+    def test_second_server_cannot_receive_jobs_on_the_same_port(self):
+        with self.assertRaises(OSError):
+            with DashboardServer(self.server.server_address, DashboardHandler):
+                self.fail("Two dashboard servers are sharing the production port")
 
     def test_dashboard_assets_and_overview_are_served(self) -> None:
         status, page, headers = self._request("/")
@@ -407,6 +430,21 @@ class DashboardTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual(job["status"], "succeeded")
         self.assertTrue(feedback.call_args.kwargs["refresh"])
+
+    @patch("yt_tier1_engine.dashboard.preparation.render_ready")
+    def test_reserve_render_guard(self, run):
+        overview = self._request("/api/overview")[1]["reserve"]
+        self.assertEqual(overview["targets"], {"discovered": 12, "researched": 12, "ready": 10})
+        endpoint = "/api/actions/render-ready"
+        self.assertEqual(self._request(endpoint, method="POST", payload={}, local_origin=False)[0], 403)
+        self.assertEqual(self._request(endpoint, method="POST", payload={})[0], 400)
+        run.assert_not_called()
+        run.return_value = {"rendered": [3], "failed": []}
+        with patch("yt_tier1_engine.dashboard.preparation.inventory", return_value={"ready": [3]}):
+            status, data, _ = self._request(endpoint, method="POST", payload={})
+        self.assertEqual(status, 202)
+        self.assertEqual(data["job"]["operation"], "render-ready")
+        self.assertFalse(data["job"]["retryable"])
 
     @patch("yt_tier1_engine.dashboard.weekly.run_weekly")
     def test_weekly_requires_explicit_local_request(self, run):

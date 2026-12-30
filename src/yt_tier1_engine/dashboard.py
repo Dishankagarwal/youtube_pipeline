@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -41,7 +42,7 @@ from yt_tier1_engine.script_gen import generate_script, prepare_video
 from yt_tier1_engine.upload_yt import _prepare_metadata, youtube_credential_paths
 from yt_tier1_engine.usage import set_daily_limit, usage_summary
 from yt_tier1_engine.analytics_loop import saved_performance, write_feedback
-from yt_tier1_engine import weekly
+from yt_tier1_engine import weekly, preparation
 from yt_tier1_engine import director, team
 from yt_tier1_engine import job_control
 from yt_tier1_engine.packaging_judge import packaging_checks
@@ -52,6 +53,17 @@ STATIC_DIRECTORY = Path(__file__).with_name("dashboard_static")
 MAX_REQUEST_BYTES = 32_768
 MAX_INGEST_LIMIT = 25
 WRITE_HEADER = "YT-Tier1-Dashboard"
+PRODUCTION_JOBS = {"weekly", "render-ready"}
+
+
+class DashboardServer(ThreadingHTTPServer):
+    """On Windows, SO_REUSEADDR can silently route work to an older dashboard."""
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 def _utc_now() -> str:
@@ -100,7 +112,7 @@ class JobManager:
     ) -> dict[str, Any]:
         with self._lock:
             if any(
-                (job["operation"] == operation or (
+                (job["operation"] == operation or {job["operation"], operation} <= PRODUCTION_JOBS or (
                     "prepare" in (job["operation"], operation)
                     and {job["operation"], operation} <= {"prepare", "draft", "research"}
                 ))
@@ -115,7 +127,7 @@ class JobManager:
                 "operation": operation,
                 "video_id": video_id,
                 "retry_of": retry_of,
-                "retryable": operation != "weekly",
+                "retryable": operation not in PRODUCTION_JOBS,
                 "status": "queued",
                 "control": None,
                 "request": None,
@@ -137,7 +149,7 @@ class JobManager:
             job = self._jobs.get(job_id)
             if not job:
                 raise LookupError("Job not found.")
-            if job["operation"] != "weekly" or job["status"] not in ("queued", "running"):
+            if job["operation"] not in PRODUCTION_JOBS or job["status"] not in ("queued", "running"):
                 raise RuntimeError("Only active weekly production can be controlled.")
             if job["control"] == "stopping":
                 raise RuntimeError("Production is already stopping.")
@@ -279,7 +291,7 @@ class JobManager:
     def close(self) -> None:
         with self._condition:
             for job in self._jobs.values():
-                if job["operation"] == "weekly" and job["status"] in ("queued", "running"):
+                if job["operation"] in PRODUCTION_JOBS and job["status"] in ("queued", "running"):
                     job["control"] = "stopping"
             self._condition.notify_all()
         self._executor.shutdown(wait=True)
@@ -291,6 +303,25 @@ class DashboardState:
     config_path: Path
     output_dir: Path
     jobs: JobManager
+    online: dict | None = None
+
+
+def _sync_preparation(state):
+    if os.getenv("STORYFOUNDRY_CLOUD_SYNC") != "1":
+        raise ValueError("Online preparation sync is disabled.")
+    from .cloud_sync import dashboard_sync
+
+    def sync():
+        state.online = {"message": "Checking the private vault…"}
+        try:
+            result = dashboard_sync(state.database_path, state.output_dir)
+        except RuntimeError as error:
+            state.online = {"message": str(error)}
+            raise
+        state.online = result
+        return result
+
+    return state.jobs.submit("sync-stories", None, sync)
 
 
 def _nonempty(path: Path) -> bool:
@@ -381,6 +412,7 @@ def _overview(state: DashboardState) -> dict[str, Any]:
         "counts": counts,
         "total": len(videos),
         "weekly": weekly.overview(state.database_path),
+        "reserve": {**preparation.overview(state.database_path, state.output_dir), "online": state.online},
         "credentials": {
             "gemini": bool(os.environ.get("GEMINI_API_KEY")),
             "youtube": bool(os.environ.get("YOUTUBE_API_KEY")),
@@ -770,6 +802,26 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 set_daily_limit(self.state.database_path, payload["daily_limit"])
                 self._send_json(200, usage_summary(self.state.database_path))
                 return
+            if path == "/api/actions/sync-stories":
+                self._send_json(202, {"job": _sync_preparation(self.state)})
+                return
+            if path == "/api/actions/render-ready":
+                database, output = self.state.database_path, self.state.output_dir
+                if not preparation.inventory(database, output)["ready"]:
+                    raise ValueError("No approved scripts are ready to render.")
+
+                def render_ready(progress=None):
+                    result = preparation.render_ready(database, output, progress)
+                    if os.getenv("STORYFOUNDRY_CLOUD_SYNC") == "1":
+                        try:
+                            _sync_preparation(self.state)
+                        except RuntimeError:
+                            pass  # A pending sync will acknowledge the rendered stories.
+                    return result
+
+                job = self.state.jobs.submit("render-ready", None, render_ready, progress_action=render_ready)
+                self._send_json(202, {"job": job})
+                return
             if path == "/api/actions/weekly":
                 if payload.get("schedule") is not True:
                     raise ValueError("Explicit weekly scheduling authorization required.")
@@ -782,7 +834,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
                 def produce(progress=None):
                     return weekly.run_weekly(self.state.database_path, self.state.config_path,
-                                             self.state.output_dir, progress, week=week, shorts_count=shorts_count)
+                                             self.state.output_dir, progress, week=week, shorts_count=shorts_count,
+                                             rendered_only=True)
 
                 job = self.state.jobs.submit("weekly", None, produce, progress_action=produce)
                 self._send_json(202, {"job": job})
@@ -995,10 +1048,12 @@ def serve_dashboard(
         jobs=JobManager(),
     )
     handler = partial(DashboardHandler, state=state)
-    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server = DashboardServer(("127.0.0.1", port), handler)
     stop = threading.Event()
     backups = threading.Thread(target=_backup_loop, args=(state.database_path, stop), daemon=True)
     backups.start()
+    if os.getenv("STORYFOUNDRY_CLOUD_SYNC") == "1":
+        state.online = {"message": "Waiting for the dashboard to open"}
     print(f"Dashboard running locally at http://127.0.0.1:{port} (Ctrl+C to stop)")
     try:
         server.serve_forever()

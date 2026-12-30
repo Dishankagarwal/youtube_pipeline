@@ -6,8 +6,8 @@ Weekly production is an explicit opt-in to automated checks and public schedulin
 
 ## Motion editing
 
-New drafts ask Gemini for an ordered list of shots as part of the existing writing
-request. Each shot includes a few words from the narration and a concrete subject.
+Prepared drafts carry a separate shot plan from the creative director.
+Each shot includes a few words from the narration and a concrete subject.
 The editor estimates cut times from word position and measured audio duration.
 It combines licensed assets, original local 3D product animation and reviewed
 evidence. Charts keep their original data. Both rendering engines play an edited
@@ -16,7 +16,7 @@ and the corresponding JSON file. If no shot fits or the GPU is unavailable,
 production can still use evidence artwork. Set `STORYFOUNDRY_MOTION=0` to opt out
 for local renders.
 
-The Saturday manager can request one cached visual storyboard from Gemini
+The preparation worker can request one cached visual storyboard from Gemini
 when narration cues are missing or stale. It never revises approved narration.
 The visual manager plans across the film. It limits each 3D model to three
 appearances with two intervening scenes, checks images for near duplicates
@@ -54,11 +54,40 @@ Optional settings in your local `.env`
   The switch defaults off. The app cannot verify your billing plan. Paid accounts may
   incur charges, so keep it off there. No Gemini video generation is enabled.
 
+## Preparation queue
+
+The optional [online workflow](cloud/README.md) checks the private vault
+twice daily when enabled. It can prepare stories while the laptop is off.
+The dashboard can import reviewed scripts when opened. Video rendering and
+YouTube scheduling remain separate local actions.
+
+The worker targets 12 discovered topics, 12 researched stories and 10 approved
+scripts in separate queues. There is no Windows scheduler. Signing in, opening
+the dashboard and checking inventory never start preparation. To inspect the
+local queue without calling a provider, run the following command.
+
+```powershell
+.\.venv\Scripts\python.exe -m yt_tier1_engine refill --status
+```
+
+Running `refill` without `--status` explicitly starts one pass on the current
+machine and may use Gemini quota and local CPU. It does not install a timer.
+Each pass attempts up to six research assignments and two script assignments.
+Full queues skip provider calls. Missing sources and failed evidence checks
+exclude stories from the reserve. Quota interruptions retain saved work for
+the next pass. The targets depend on usable sources, quota and time online.
+Preparing a story can generate local voice tracks to check timing. This task
+never renders a full video, authorizes YouTube, reserves slots or uploads.
+
 ## Saturday production
 
 Start the local dashboard with `python -m yt_tier1_engine dashboard`. In Discover,
-choose **Produce & schedule** once. This authorizes private uploads to StoryFoundry
-and subsequent public releases. The week resets on Saturday in India. Sunday at
+choose **Render** to render up to three prepared scripts from the local queue.
+It makes no Gemini calls for discovery, scripts or shot planning. Optional
+media providers can still be used during rendering. If there are no ready
+scripts, the button stays disabled. **Schedule** is a separate action for
+finished videos. It authorizes private uploads to StoryFoundry and subsequent
+public releases. Unfilled slots stay open. The week resets on Saturday in India. Sunday at
 11 am and Tuesday and Thursday at 5 pm follow New York daylight saving time.
 Missed slots close. Midweek starts fill the remaining slots only.
 
@@ -67,8 +96,8 @@ Use the existing Gemini key, YouTube OAuth with caption access, local Kokoro
 powered and online through scheduling. Windows requests idle sleep prevention
 while the job runs. Closing the lid or stopping the server can interrupt it.
 
-The worker selects scored audience briefs, discovers more when needed and uses
-the existing model fallback and usage controls. It requires supported reviewer
+The preparation worker selects scored audience briefs, discovers more when needed
+and uses the existing model fallback and usage controls. It requires supported reviewer
 findings for packaging and every scene, checks originality, streams, thumbnail
 files and caption alignment, and allows single-source claims checked against
 excerpts. Automated checks can still miss errors. Use the manual path for
@@ -103,6 +132,18 @@ can still use zoom and layout. Sound and transition notes are guidance.
 No Shorts are exported or published by this step.
 Older scripts get a read-only preview. The team history starts with the first
 weekly run after this upgrade.
+
+The weekly manager skips topics without readable source excerpts before
+spending quota on titles or narration. Manual summary-only drafts remain available.
+The manager also holds titles that indicate cryptanalytic attack research.
+In supervised production the writer delivers 8–24 scenes with cited narration
+and a visual brief per scene. The director plans detailed shots after Gate 1.
+If a draft has too few scenes, the manager first tries to cut long passages at
+sentence boundaries while keeping the hook, charts and citations intact.
+If validation still fails, the next attempt receives a targeted correction
+within the existing three-attempt limit. Feedback from a story's own review
+goes to the revision pass and future stories. It leaves that story's validated
+writing checkpoints intact. Both quality gates still apply.
 
 The Production team dashboard shows the manager and 16 specialists. Each has a
 brief in `team.BRIEFS`. The scoring, research, packaging, writing and review
@@ -249,14 +290,14 @@ sent to Google may consume quota even if its result is discarded.
 **Stop production** ends the batch without shutting down the dashboard.
 A render operation or private upload already in progress can finish first.
 Existing YouTube schedules remain active. Opening the dashboard never starts
-production. Use **Resume & schedule** to continue the current week's saved slots
+production. Use **Resume scheduling** to continue the current week's saved slots
 after a stop or restart. The worker reuses matching checkpoints automatically
 and blocks unconfirmed uploads for inspection in YouTube Studio.
 
 ### Automatic maintenance
 
-Starting a weekly batch refreshes the last 28 complete days of YouTube performance
-before scripting. A same-day report covering all uploads can be reused. If the API
+Scheduling a weekly release refreshes the last 28 complete days of YouTube performance.
+Preparation uses the latest saved report. A same-day report covering all uploads can be reused. If the API
 is unavailable, production continues with any saved report. The dashboard's
 manual refresh is still available. The laptop must be online for fresh data.
 

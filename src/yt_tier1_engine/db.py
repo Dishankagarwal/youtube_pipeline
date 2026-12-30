@@ -275,6 +275,28 @@ def initialize_database(database_path: str | Path) -> None:
             )
         """)
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS preparation_items (
+                video_id INTEGER PRIMARY KEY REFERENCES videos(id),
+                stage TEXT NOT NULL, detail TEXT NOT NULL, updated_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS preparation_refills (
+                queue TEXT PRIMARY KEY
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS preparation_imports (
+                story TEXT PRIMARY KEY, video_id INTEGER UNIQUE NOT NULL REFERENCES videos(id)
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS preparation_worker (
+                id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT, expires REAL NOT NULL,
+                message TEXT NOT NULL, updated_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS audience_briefs (
                 video_id INTEGER PRIMARY KEY REFERENCES videos(id),
                 brief_json TEXT NOT NULL

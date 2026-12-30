@@ -406,6 +406,10 @@ def _extract_grounded_text(
     return extracted
 
 
+class MissingSourceText(Exception):
+    """Automatic review needs readable excerpts, even when a feed summary exists."""
+
+
 def research_video(
     *,
     database_path: str | Path,
@@ -414,6 +418,7 @@ def research_video(
     api_key: str | None,
     output_dir: str | Path,
     progress_callback: Callable[[int, str], None] | None = None,
+    require_excerpts: bool = False,
 ) -> Path:
     report = progress_callback or (lambda _progress, _message: None)
     report(3, "Loading the topic and research settings")
@@ -474,6 +479,8 @@ def research_video(
                     min(max_sources, 4),
                 )
             except RuntimeError as error:
+                if require_excerpts:
+                    raise MissingSourceText("Could not read the primary source.") from error
                 if not topic.raw_summary.strip():
                     raise RuntimeError(
                         "The topic source could not be fetched and no RSS summary "
@@ -540,10 +547,12 @@ def research_video(
                 ),
             ]
             report(52, "Collecting cited source excerpts")
-            extracted_sources = _extract_grounded_text(
-                sources_to_extract,
-                max_sources + 1,
-            )
+            try:
+                extracted_sources = _extract_grounded_text(sources_to_extract, max_sources + 1)
+            except RuntimeError as error:
+                if require_excerpts:
+                    raise MissingSourceText("Could not read the cited sources.") from error
+                raise
             dossier = ResearchDossier.model_validate_json(grounded.text)
     except genai.errors.APIError as error:
         raise RuntimeError(f"Gemini {research_mode} research failed: {error}") from error

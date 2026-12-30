@@ -245,6 +245,38 @@ def test_once_per_slot(batch, tmp_path):
         assert row["phase"] == "scheduled" and row["video_id"] != 1
 
 
+def test_schedule_only_takes_existing_render_and_leaves_other_slots_free(batch, tmp_path, monkeypatch):
+    from yt_tier1_engine import preparation
+    database, service, _ = batch
+    vid = weekly._candidates(database)[0]
+    with db._connect(database) as con:
+        con.execute("UPDATE videos SET status='RENDERED' WHERE id=?", (vid,))
+        con.execute("INSERT INTO script_packages (video_id,script_json,created_at) VALUES (?, '{}', ?)",
+                    (vid, db._utc_now()))
+    preparation._mark(database, vid, "ready")
+    (tmp_path / str(vid)).mkdir()
+    (tmp_path / str(vid) / "final.mp4").write_bytes(b"movie")
+    monkeypatch.setattr("yt_tier1_engine.studio.quality", lambda *_: dict(issues=[], warnings=[], choice=1))
+    monkeypatch.setattr(weekly, "ingest_topics", MagicMock(side_effect=AssertionError("Discovery")))
+    monkeypatch.setattr(weekly.script_gen, "prepare_video", MagicMock(side_effect=AssertionError("Writing")))
+    monkeypatch.setattr(weekly.render, "build_approved_video", MagicMock(side_effect=AssertionError("Render")))
+    weekly.run_weekly(database, None, tmp_path, rendered_only=True)
+    assert [r["phase"] for r in weekly.overview(database)] == ["scheduled", "open", "open"]
+    assert service.videos.return_value.update.call_count == 1
+
+
+def test_manager_skips_attack_research_before_generating_or_uploading(batch, tmp_path):
+    database, _, _ = batch
+    first = weekly._candidates(database)[0]
+    with db._connect(database) as con:
+        con.execute("UPDATE topics SET source_title=? WHERE id=(SELECT topic_id FROM videos WHERE id=?)",
+                    ("Cryptanalysis research", first))
+    result = weekly.run_weekly(database, None, tmp_path)
+    assert result["held"] == [first]
+    assert db.get_upload_record(database, first)["status"] == "DISCOVERED"
+    assert first not in [call.args[1] for call in weekly.upload_yt.upload_video.call_args_list]
+
+
 def test_unsupported_held(batch, tmp_path):
     database, _, script = batch
     script.editorial_review.findings[0].verdict = "uncertain"

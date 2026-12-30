@@ -28,7 +28,12 @@ unpublished. The publisher only validates a private upload plan in that mode.
 
 ## Motion editing
 
-`director.Direction.beats` are optional spoken cues from the script request.
+Supervised scripts use `writer.py` for the scene contract and local recovery.
+Describe the 8–24 scene range in the prompt and schema description. Enforce it
+in BodyPass. Array bounds on the Gemini request exceed its schema state limit.
+Retry instructions must come from fixed supervisor lessons. The writer leaves
+detailed shots to the director. Manual and older scripts may supply optional
+`director.Direction.beats` spoken cues with the script request.
 `montage.py` schedules them after narration timing and before either renderer.
 `stage.py` and `stage.glsl` render original local 3D inserts. Keep the shader
 in package data. Edited scenes play once without a second zoom or title overlay.
@@ -86,12 +91,27 @@ dashboard shows estimated narration time. No TTS speed or rendering changes.
 
 ## Weekly production
 
-The Discover panel now has a separate opt-in weekly action. It authorizes
-automatic evidence and media gates plus scheduled public release for eligible
+`preparation.py` owns a separate `refill` command and worker lease. Keep the
+laptop free of automatic preparation jobs. Do not start one on sign-in,
+on a timer, or when a user opens the dashboard.
+Keep the three stage targets independent. Only scripts with saved readable
+research, Gate 1 support and a preparation record enter the render queue.
+The dashboard's Render action uses only reviewed material and makes no
+YouTube calls. Its Schedule action passes `rendered_only=True` and cannot
+fall through to discovery or script generation. Keep manual approvals,
+legacy weekly entry points and upload recovery separate.
+
+The Discover panel has a separate opt-in scheduling action. It authorizes
+final media checks plus scheduled public release for eligible
 StoryFoundry projects. Manual paths retain human gates. See README for timing
 and recovery. SQLite weekly_production reserves slots before work. Never reset
 an ambiguous uploading phase without checking Studio. The local worker owns
-production and optional private vault backups. GitHub Actions runs CI only.
+production and optional private vault backups. The main repository runs CI.
+The separate private vault can run preparation through the Cloudflare Worker.
+Use `cloud/deploy_vault.py` for allowlisted changes. See `cloud/README.md`.
+Keep the gateway secret in Cloudflare. Keep YouTube access and the desktop DB
+on the laptop. Use isolated fixtures for hosted checks. Keep automatic sync
+limited to dashboard opening and render completion, with no periodic GitHub calls.
 
 Weekly maintenance refreshes 28-day analytics before scripting. After a successful
 vault backup, it verifies local masters and processed StoryFoundry uploads before

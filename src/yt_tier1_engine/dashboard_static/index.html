@@ -162,12 +162,21 @@
       <section id="weekly" class="panel" aria-label="Weekly production">
         <div class="panel-heading">
           <div>
-            <p class="eyebrow">Weekly production · New York time</p>
-            <h2>Three releases from one session</h2>
+            <p class="eyebrow">Background preparation</p>
+            <h2>Production queue</h2>
           </div>
-          <button id="weekly-start" class="button button-primary" type="button" disabled>Produce &amp; schedule</button>
+          <button id="render-ready" class="button button-primary" type="button" disabled>Render ready scripts</button>
         </div>
-        <p class="panel-intro">This authorizes automatic script and video checks, private uploads and public release on StoryFoundry at the times below. General audience · Synthetic disclosure on. Keep the laptop awake until scheduled.</p>
+        <div id="reserve-counts"></div>
+        <p class="weekly-note" id="reserve-status" role="status"></p>
+        <button type="button" class="button button-secondary" id="sync-stories" hidden>Sync approved scripts</button>
+        <p class="weekly-note" id="reserve-stories"></p>
+        <p class="weekly-note">Render up to three approved scripts on this laptop. No research, writing or upload starts from this button.</p>
+        <div class="panel-heading release-heading">
+          <h3>Public releases · New York time</h3>
+          <button id="weekly-start" class="button" type="button" disabled>Schedule rendered videos</button>
+        </div>
+        <p class="panel-intro">Scheduling authorizes final checks, private upload and scheduled public release on StoryFoundry. General audience · Synthetic disclosure on. Keep the laptop awake until scheduled.</p>
         <label class="weekly-note">Additional public Shorts per upcoming documentary
           <select id="weekly-shorts">
             <option value="0">Off</option><option value="2">Up to 2</option><option value="3">Up to 3</option>
@@ -175,7 +184,7 @@
         </label>
         <p class="weekly-note">When enabled, eligible excerpts publish 4, 21 and 27 hours after their documentary. Existing schedules stay in place.</p>
         <div id="weekly-slots"></div>
-        <p class="weekly-note">Checks 28 days of YouTube performance before writing. After backup, clears temporary clips and duplicate media for verified uploads. Finished videos stay on this laptop.</p>
+        <p class="weekly-note">Scheduling refreshes analytics and backs up the releases. Verified temporary files are cleared after backup. Finished videos stay on this laptop.</p>
         <div id="weekly-progress" role="status"></div>
         <div id="weekly-controls" class="job-actions" hidden>
           <button id="weekly-pause" class="button button-secondary" type="button">Pause</button>

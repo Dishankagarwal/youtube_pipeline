@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sqlite3
 import sys
@@ -80,6 +81,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Allow uncorroborated dossier facts in the draft; the package will require fact-checking",
     )
 
+    refill = commands.add_parser("refill", help="Replenish sources and approved scripts without publishing")
+    refill.add_argument("--config", type=Path, default=Path("config/niche_config.yaml"))
+    refill.add_argument("--output-dir", type=Path, default=Path("data/runs"))
+    refill.add_argument("--status", action="store_true", help="Report local inventory without calling providers")
     dashboard = commands.add_parser(
         "dashboard", help="Run the local topic and video review dashboard"
     )
@@ -157,6 +162,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Authorized YouTube channel: {connect_youtube()}")
             return 0
         initialize_database(args.database)
+        if args.command == "refill":
+            from . import preparation
+            if not args.status:
+                preparation.refill(args.database, args.config, args.output_dir)
+            print(json.dumps(preparation.overview(args.database, args.output_dir), indent=2))
+            return 0
         if args.command == "test-production":
             from . import weekly
             plan = weekly.local_test(args.database, args.config, args.output_dir, args.video_id,

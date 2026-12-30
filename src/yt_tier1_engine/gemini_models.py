@@ -30,7 +30,13 @@ class SearchUnavailable(RuntimeError):
     """No Search endpoint is available. Use the direct-source pipeline."""
 
 
-def gemini_client(api_key: str) -> genai.Client:
+GATEWAY_ONLY = "storyfoundry-gateway-only"
+
+
+def gemini_client(api_key: str):
+    if api_key == GATEWAY_ONLY:
+        from .cloud_gateway import Gateway
+        return Gateway()
     # Only this module should retry, so each attempt gets a quota reservation.
     return genai.Client(api_key=api_key, http_options={
         "timeout": REQUEST_SECONDS * 1000, "retry_options": {"attempts": 1},
@@ -102,6 +108,8 @@ def generate_content_with_fallback(
     logger = logging.getLogger(__name__)
     from . import team
     search = task == "grounded research" and bool(getattr(config, "tools", None))
+    if search and getattr(client, "online_preparation", False) is True:
+        raise SearchUnavailable("Online preparation uses the direct-source pipeline.")
     multiple = len(model_chain) > 1
     if not single_attempt or multiple:
         model_chain = team.ready_models(model_chain, search=search)
