@@ -91,6 +91,17 @@ dashboard shows estimated narration time. No TTS speed or rendering changes.
 
 ## Weekly production
 
+The online director compiles source credits, local motion cues and alternative
+shots into the script package in `director.prepare_shots`. This step must
+preserve reviewed narration and require no external media or model calls.
+Keep `production_check.py` on the laptop. Its inspection validates the
+package, prepares cached original artwork and thumbnails, and identifies
+eligible stories independently of the queue counts. Use a fresh inspection
+for dashboard production. Keep UI refreshes from repeating this work.
+Confirm the remote ID and release time before recording a successful schedule.
+Recent batch counts come from existing agent assignments. Keep Studio CTR
+exports and channel metrics local.
+
 `preparation.py` owns a separate `refill` command and worker lease. Keep the
 laptop free of automatic preparation jobs. Do not start one on sign-in,
 on a timer, or when a user opens the dashboard.

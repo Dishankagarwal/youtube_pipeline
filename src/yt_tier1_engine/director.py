@@ -9,6 +9,22 @@ from pydantic import BaseModel, Field
 from . import team
 
 
+# Local product shots are tied to actual words. They work without an image provider.
+MATCH = (
+    ("compare", r"\b(?:two |both )(different |separate )?(readings|limits|numbers|capacities)"),
+    ("receipt", r"\b(subscription|bill|costs?|fees?|receipt|price)\b"),
+    ("payment", r"\b(buy|purchase|credit card|payment|pay)\b"),
+    ("printer", r"\b(printers?|printing|ink|cartridges?)\b"),
+    ("camera", r"\b(camera|lens|photos?|pictures)\b"),
+    ("servers", r"\b(servers?|data centers?|infrastructure)\b"),
+    ("wafer", r"\b(wafers?|euv|duv|lithography|semiconductors?|foundry|fabs?)\b"),
+    ("transfer", r"make room|free up|delet|offload|backups?|sync"),
+    ("screen", r"storage (is|bar|full)|storage warning"),
+    ("handset", r"iphone|phone|handset"),
+    ("chip", r"\b(processor|chips?|silicon|cpu|gpu|memory|hardware)\b"),
+)
+
+
 class Beat(BaseModel):
     cue: str
     shot: Literal["footage", "screen", "phone", "compare", "transfer", "payment",
@@ -30,6 +46,9 @@ class Shot(Direction):
     seconds: int
     purpose: str
     visual: str
+    sources: list[str] = Field(default_factory=list)
+    local_cuts: list[Beat] = Field(default_factory=list)
+    fallback: Literal["chart", "source", "illustration"] | None = None
 
 
 class Plan(BaseModel):
@@ -194,6 +213,93 @@ def complete_storyboard(script, database, vid, models, report):
     else:
         team.decision(vid, "Storyboard recheck", "Revised shots passed coverage review.", role="director")
     return result
+
+
+def verify_chart(scene, dossier):
+    """Confirm every plotted label, value and unit against the saved research."""
+    charts = {f"chart_{i}": value for i, value in enumerate(dossier.get("chart_datasets", []), 1)}
+    expected = charts.get(scene.chart_dataset_ref)
+    chart = scene.chart_spec
+
+    def values(data):
+        return [(p["label"], p["value"], p["source_url"]) for p in data["points"]]
+
+    if (not expected or not chart or expected["unit"] != chart["unit"]
+            or values(expected) != values(chart)):
+        raise ValueError("Chart labels, units, sources or values differ from the research dossier.")
+
+
+def local_cuts(scene):
+    if scene.visual_type == "custom_chart":
+        return []
+    text = scene.narration.casefold()
+    cues = []
+    for model, pattern in MATCH:
+        match = re.search(pattern, text)
+        if not match or (model == "handset" and re.search(r"storage (is|bar|full)", text)):
+            continue
+        cues.append((match.start(), Beat(cue=match.group(), shot=model, subject=match.group())))
+    return [beat for _, beat in sorted(cues, key=lambda item: item[0])]
+
+
+def prepare_shots(script, dossier):
+    """Compile a portable plan with source credits and offline alternatives."""
+    from .visual_manager import VisualManager, alternatives
+    if len(script.thumbnail_concepts) != 3 or not all(c.text_overlay.strip() for c in script.thumbnail_concepts):
+        raise ValueError("Prepare three readable thumbnail concepts.")
+    if not script.creative_plan:
+        script.creative_plan = plan(script.model_dump())
+    shots = script.creative_plan.shots
+    ids = [s.scene_id for s in script.scenes]
+    if not ids or ids != list(range(1, len(ids) + 1)) or ids != [s.scene_id for s in shots]:
+        raise ValueError("The shot list does not match the approved scenes.")
+    selected = VisualManager(len(shots))
+    for scene, shot in zip(script.scenes, shots):
+        if not scene.narration.strip() or not scene.visual_brief.strip() or not scene.source_urls:
+            raise ValueError(f"Scene {scene.scene_id} needs narration, direction and credits.")
+        if scene.visual_type == "custom_chart":
+            verify_chart(scene, dossier)
+            if len(scene.chart_spec["points"]) < 2:
+                raise ValueError("At least two data points are needed for a chart.")
+        shot.sources = list(dict.fromkeys(scene.source_urls))
+        shot.fallback = {"custom_chart": "chart", "primary_doc": "source"}.get(scene.visual_type, "illustration")
+        shot.local_cuts = local_cuts(scene)
+        shot.beats = usable(scene.direction.beats if scene.direction else [], scene.narration)
+        if scene.visual_type == "custom_chart":
+            continue
+        # A missing storyboard can be repaired without another writing or image-planning request.
+        fresh = sum(selected.new_subject(b.subject, scene.scene_id) for b in shot.beats
+                    if b.shot in {"illustration", "footage"})
+        words = re.findall(r"\w+", scene.narration.casefold())
+        if fresh >= 3 or len(words) < 12:
+            continue
+        text = " " + " ".join(words) + " "
+
+        def position(beat):
+            cue = " ".join(re.findall(r"\w+", beat.cue.casefold()))
+            return len(text[:text.find(" " + cue + " ")].split())
+
+        initial = len(shot.beats)
+        occupied = [position(beat) for beat in shot.beats]
+        choices = [n * len(words) // 5 for n in range(5)]
+        for subject in alternatives(scene.narration):
+            if fresh >= 3 or len(shot.beats) >= 8:
+                break
+            starts = [n for n in choices if all(abs(n-other) >= 5 for other in occupied)
+                      and text.count(" " + " ".join(words[n:n+4]) + " ") == 1]
+            if not starts:
+                break
+            if not selected.new_subject(subject, scene.scene_id):
+                continue
+            start = max(starts, key=lambda n: min((abs(n-other) for other in occupied), default=-n))
+            occupied.append(start)
+            shot.beats.append(Beat(cue=" ".join(words[start:start+4]), shot="illustration", subject=subject))
+            fresh += 1
+        shot.beats.sort(key=position)
+        if len(shot.beats) > initial:
+            scene.direction = (scene.direction.model_copy(update={"beats": shot.beats}) if scene.direction else
+                               Direction(**shot.model_dump(include=set(Direction.model_fields))))
+    return script.creative_plan
 
 
 def shortlist(shots, scenes):

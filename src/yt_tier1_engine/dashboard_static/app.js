@@ -382,17 +382,73 @@ async function controlWeekly(job, command) {
   await loadOverview();
 }
 
+let checkKey = null;
+let opened = false;
+async function checkProduction() {
+  $("#check-production").disabled = true;
+  try {
+    await request("/api/actions/check-production", {method: "POST", body: "{}"});
+  } catch (error) {
+    showToast(error.message, true);
+  }
+  await loadOverview();
+}
+$("#check-production").onclick = checkProduction;
+
+function showInspection(data, busy, checking) {
+  $("#check-production").disabled = busy || checking;
+  $("#check-summary").textContent = checking ? "Checking files, artwork and local tools…" :
+    !data ? "Waiting for local checks" :
+    [data.engine, data.free_bytes == null ? "Storage unknown" : (data.free_bytes / 1e9).toFixed(1) + " GB free",
+      data.ready.length + " ready to render", data.rendered.length + " finished"].join(" · ");
+  if (!data) return;
+  const alerts = new Set([...data.render_issues, ...data.release_issues, ...data.warnings]);
+  $("#check-alerts").replaceChildren(...Array.from(alerts, message => node("div", "", message)));
+  $("#check-stories").replaceChildren(...data.stories.map(story => {
+    const row = node("div", story.issue ? "check-hold" : "");
+    const coverage = story.sparse ? " · " + story.sparse + " scenes need extra coverage" : "";
+    row.append(node("strong", "", "#" + story.id + " " + story.title),
+      node("span", "", story.issue || [story.scenes + " scenes", story.sources + " sources",
+        story.local_cuts + " local motion cues", story.thumbnails + " thumbnails"].join(" · ") + coverage));
+    return row;
+  }));
+  const tip = data.improvement;
+  $("#check-next").textContent = tip.reason + " " + tip.instruction +
+    (tip.ctr_films ? " · Click-through data for " + tip.ctr_films + " films." : " · No qualifying click-through data.");
+  $("#batch-records").replaceChildren(...data.history.map(run => node("div", "", [
+    new Date(run.start).toLocaleDateString(), run.status, Math.ceil(run.seconds / 60) + " min",
+    run.rendered + " rendered", run.scheduled + " scheduled", run.holds + " held",
+    run.failed + " failed checks", run.interventions + " operator interventions"].join(" · "))));
+}
+
 function renderWeekly(rows, jobs, reserve) {
   const job = jobs.find(j => ["weekly", "render-ready"].includes(j.operation));
   const active = ["queued", "running"].includes(job?.status);
   const online = reserve.online;
   const syncing = jobs.some(j => j.operation === "sync-stories" && ["queued","running"].includes(j.status));
+  const checking = jobs.some(j => j.operation === "check-production" && ["queued","running"].includes(j.status));
+  $("#production-check").hidden = !reserve.can_check;
+  const inspection = reserve.inspection;
+  if (reserve.can_check) {
+    const key = JSON.stringify([reserve.ready, reserve.rendered, online?.updated_at,
+      job?.completed_at, jobs.find(j => j.operation === "analytics")?.completed_at]);
+    if (opened && !active && !syncing && !checking && key !== checkKey) {
+      checkKey = key;
+      void checkProduction();
+    }
+    showInspection(inspection, active || syncing, checking);
+  }
+  const pendingCheck = reserve.can_check && (!inspection || checking);
+  const ready = inspection ? inspection.ready.filter(id => reserve.ready.includes(id)) : reserve.ready;
+  const finished = inspection ? reserve.rendered.filter(id => inspection.rendered.includes(id)) : reserve.rendered;
+  const canRender = !pendingCheck && !inspection?.render_issues.length;
+  const canRelease = !pendingCheck && !inspection?.release_issues.length;
   $("#sync-stories").hidden = !online;
-  $("#sync-stories").disabled = active || syncing;
+  $("#sync-stories").disabled = active || syncing || checking;
   $("#sync-stories").textContent = syncing ? "Syncing…" : "Sync approved scripts";
   const boxes = Object.entries({discovered: online?.counts ? "Online topics" : "Topics",
     researched: online?.counts ? "Online research" : "Sources checked",
-    ready: online ? "Ready on laptop" : "Scripts approved", rendered: "Rendered"});
+    ready: online ? "Approved on laptop" : "Scripts approved", rendered: "Rendered"});
   $("#reserve-counts").replaceChildren(...boxes.map(([key, name]) => {
     const box = node("div");
     const target = reserve.targets[key];
@@ -423,11 +479,11 @@ function renderWeekly(rows, jobs, reserve) {
     $("#reserve-holds").replaceChildren(...Object.entries(stats.holds).map(([reason, count]) =>
       node("li", "", count + " held · " + (labels[reason] || reason || "Needs review"))));
   }
-  const next = reserve.ready.slice(0, 3);
+  const next = ready.slice(0, 3);
   $("#reserve-stories").textContent = next.length ? "Next up · " + next.map(id =>
     "#" + id + " " + (state.videos.find(v => v.video_id === id)?.topic_title || "")).join(" · ") :
-    "Waiting for a script that passes the evidence check.";
-  $("#render-ready").disabled = active || !next.length;
+    reserve.ready.length ? "Check the story files before rendering." : "Waiting for a script that passes the evidence check.";
+  $("#render-ready").disabled = active || !canRender || !next.length;
   $("#render-ready").textContent = active && job.operation === "render-ready" ? "Rendering…" :
     next.length ? "Render only · " + next.length + (next.length === 1 ? " video" : " videos") : "Render only";
   $("#weekly-controls").hidden = $("#weekly-safety").hidden = !active;
@@ -459,13 +515,15 @@ function renderWeekly(rows, jobs, reserve) {
   extra.disabled = active;
   extra.onchange = () => renderWeekly(rows, jobs, reserve);
   const resume = left.some(r => r.video_id);
-  const available = Math.min(reserve.rendered.length, left.length);
+  const available = Math.min(finished.length, left.length);
   const combined = $("#produce-week");
-  const planned = Math.min(left.length, reserve.rendered.length + reserve.ready.length + left.filter(r => r.video_id).length);
+  const planned = Math.min(left.length, finished.length + (canRender ? ready.length : 0) + left.filter(r => r.video_id).length);
   const uncertain = left.some(r => r.phase === "uploading");
-  combined.disabled = active || syncing || !planned || uncertain;
+  combined.disabled = active || syncing || !canRelease || !planned || uncertain;
   combined.textContent = active ? "Production in progress" : syncing ? "Syncing approved stories…" :
     uncertain ? "Check the unconfirmed upload in Studio" :
+    pendingCheck ? "Checking production readiness…" :
+    !canRelease || (!canRender && !planned && ready.length) ? "Review production checks" :
     !left.length ? "Week complete" : !planned ? "Waiting for approved stories" :
     (resume ? "Resume production" : "Render and schedule") + " · Up to " + planned + " public " +
     (planned === 1 ? "release" : "releases");
@@ -474,7 +532,7 @@ function renderWeekly(rows, jobs, reserve) {
     combined.textContent = "Restart the dashboard server to enable Render and schedule";
   }
   const shorts = Number(extra.value) && rows.some(r => r.phase === "scheduled" && Date.parse(r.slot) > Date.now());
-  button.disabled = active || uncertain || !(resume || available || shorts);
+  button.disabled = active || uncertain || !canRelease || !(resume || available || shorts);
   button.textContent = active && job.operation === "weekly" ? "Scheduling…" : resume ? "Resume scheduling" :
     available ? "Schedule " + available + " rendered" : shorts ? "Schedule Shorts" :
       left.length ? "Schedule rendered videos" : "Week complete";
@@ -1450,8 +1508,10 @@ $("#topic-form").addEventListener("submit", async (event) => {
 });
 
 loadOverview().then(() => {
+  opened = true;
   const sync = $("#sync-stories");
   if (!sync.hidden && !sync.disabled) sync.click();
+  else if (sync.hidden) void loadOverview();
 });
 if (location.hash === "#settings") openHealth();
 window.setInterval(loadOverview, 4000);

@@ -6,26 +6,13 @@ from pathlib import Path
 import re
 import subprocess
 
-from . import stage
+from . import director, stage
+from .director import MATCH
 from .visuals import SceneVisual
 
 LOG = logging.getLogger(__name__)
 FPS = 30
 SIZE = (1280, 720)
-# Legacy scripts have no cues. Prefer a matching object to an unrelated stock symbol.
-MATCH = (
-    ("compare", r"\b(?:two |both )(different |separate )?(readings|limits|numbers|capacities)"),
-    ("receipt", r"\b(subscription|bill|costs?|fees?|receipt|price)\b"),
-    ("payment", r"\b(buy|purchase|credit card|payment|pay)\b"),
-    ("printer", r"\b(printers?|printing|ink|cartridges?)\b"),
-    ("camera", r"\b(camera|lens|photos?|pictures)\b"),
-    ("servers", r"\b(servers?|data centers?|infrastructure)\b"),
-    ("wafer", r"\b(wafers?|euv|duv|lithography|semiconductors?|foundry|fabs?)\b"),
-    ("transfer", r"make room|free up|delet|offload|backups?|sync"),
-    ("screen", r"storage (is|bar|full)|storage warning"),
-    ("handset", r"iphone|phone|handset"),
-    ("chip", r"\b(ai|processor|chips?|silicon|cpu|gpu|memory|hardware)\b"),
-)
 
 
 def timeline(scene, duration, title):
@@ -135,25 +122,18 @@ def physical_subject(scene, title):
     return ""
 
 
-def edit(scene, title, duration, visual, folder, report, resolve=None, manager=None):
+def edit(scene, title, duration, visual, folder, report, resolve=None, manager=None, shot=None):
     from .visual_manager import VisualManager
 
     sid = scene.scene_id
     if scene.visual_type == "custom_chart":
         return SceneVisual(sid, visual.media_path, visual.is_video) if visual.cutaway else visual
     manager = manager or VisualManager(1)
-    # Script cues are primary. Use local action cues to fill gaps after revisions.
     planned = timeline(scene, duration, title)
-    local = []
     text = scene.narration.casefold()
-    for kind, pattern in MATCH:
-        match = re.search(pattern, text)
-        if not match:
-            continue
-        if kind == "handset" and re.search(r"storage (is|bar|full)", text):
-            continue
-        start = round(duration * FPS * match.start() / max(1, len(text)))
-        local.append((start, kind, ""))
+    beats = shot.local_cuts if shot and shot.fallback else director.local_cuts(scene)
+    local = [(round(duration * FPS * text.index(b.cue) / max(1, len(text))), b.shot, "")
+             for b in beats if b.cue in text and b.shot in stage.MODELS]
     cuts = manager.plan(scene, duration, visual, planned, sorted(local),
                         physical_subject(scene, title), resolve or (lambda *_: None), FPS)
     if not cuts or (len(cuts) == 1 and cuts[0][1] == visual.media_path and not visual.is_video):
@@ -194,6 +174,7 @@ def assemble(script, visuals, durations, folder, database, video_id, report):
     lengths = [durations[s.scene_id] for s in script.scenes if s.visual_type != "custom_chart"]
     manager = VisualManager(len(lengths), sum(lengths))
     manager.remember_recent(folder)
+    plan = {shot.scene_id: shot for shot in getattr(getattr(script, "creative_plan", None), "shots", [])}
     seen = set()
     for visual in visuals.values():
         if visual.media_path and visual.media_path.stem.startswith(("stock_", "commons_")):
@@ -224,7 +205,7 @@ def assemble(script, visuals, durations, folder, database, video_id, report):
 
         try:
             visuals[sid] = edit(scene, script.selected_title, durations[sid], visuals[sid],
-                                folder, progress, resolve, manager)
+                                folder, progress, resolve, manager, plan.get(sid))
         except (RuntimeError, BrokenPipeError) as exc:
             LOG.warning("Scene %s retaining original visual: %s", sid, exc)
             progress("Motion unavailable · retaining original visual")

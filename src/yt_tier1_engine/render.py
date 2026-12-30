@@ -56,13 +56,13 @@ def _require_media_tools(tts_provider: str) -> None:
     try:
         encoders = subprocess.run(
             ["ffmpeg", "-hide_banner", "-encoders"],
-            check=True,
+            check=True, timeout=15,
             capture_output=True,
             text=True,
         ).stdout
         subprocess.run(
             ["ffprobe", "-version"],
-            check=True,
+            check=True, timeout=15,
             capture_output=True,
             text=True,
         )
@@ -1047,6 +1047,11 @@ def build_approved_video(
         raise ValueError(f"Research dossier is not valid JSON: {dossier_path}") from error
     if not isinstance(dossier, dict):
         raise ValueError("Research dossier must contain a JSON object.")
+
+    if (run_directory / "prepared" / "credits.json").is_file():
+        # Rebuild the same local plan for reserve packages created by an older worker.
+        from . import director
+        director.prepare_shots(script, dossier)
 
     report(10, "Generating scene visuals and charts")
     visuals = team.delegate("visual", video_id, "Build visual assets and charts", render_scene_visuals,

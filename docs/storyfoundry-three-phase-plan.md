@@ -33,7 +33,7 @@ The private preparation workflow and pre-draft evidence checks are implemented. 
 
 ## Phase 3 — Make Saturday rendering predictable and improve the visuals
 
-**Gap** — A reviewed script can still lack suitable visuals, repeat shots or fail final media checks.
+**Implementation** — The director now includes scene credits and local motion cues in each new reserve package. The desktop checks files and tools, builds reusable local artwork and thumbnails and ranks eligible stories by visual coverage. The production panel shows holds, local batch history and an audience experiment. Readback checks the saved YouTube ID and public release time. Two simulated weeks passed, including a lost scheduling response. Real release performance and the availability of stock and generated assets still require observation.
 
 1. Prepare a shot list, source credits, thumbnail concepts and licensed or local fallback visuals before Saturday. Remember rejected or recently repeated assets across videos. Flag missing material before a story appears ready.
 2. When the dashboard opens, sync approved packages and verify local storage, voice tools, renderer and files. Show which stories are ready and what is missing. Keep backups available if a story fails. Render up to three sequentially to limit heat. Preserve completed work after interruption.

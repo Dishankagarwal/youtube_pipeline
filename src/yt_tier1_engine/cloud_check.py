@@ -47,7 +47,9 @@ def _research(database_path, video_id, output_dir, **kwargs):
 
 def _draft(database_path, video_id, **kwargs):
     artifact = script_gen.ScriptArtifact(
-        topic_title=TITLE, selected_title=TITLE, title_variants=[TITLE], thumbnail_concepts=[],
+        topic_title=TITLE, selected_title=TITLE, title_variants=[TITLE],
+        thumbnail_concepts=[dict(text_overlay=word, visual_concept=TITLE, fact_ref="fact_1")
+                            for word in ("Test", "Computer", "Result")],
         hook_30s_text=FACT, format_style="case_study", narration_word_count=5, custom_visual_ratio=0,
         description=FACT, source_urls=[URL], review_flags=[],
         scenes=[dict(scene_id=1, narration=FACT, visual_type="primary_doc", visual_brief=TITLE,

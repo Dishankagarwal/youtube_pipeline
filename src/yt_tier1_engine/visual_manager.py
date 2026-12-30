@@ -30,6 +30,18 @@ HAND = re.compile(r"\b(?:hands?|fingers?|thumbs?)\b", re.I)
 def alternatives(narration):
     """Narration-specific cutaways when the proposed shot is a repeat or unfilmable."""
     text = narration.casefold()
+    if re.search(r"\b(data centers?|server racks?|server rooms?)\b", text):
+        yield "Wide reverse angle down a working data center aisle, cool daylight cutting across the perforated cabinets"
+        yield "Low tracking view behind a server rack, bundled optical fibers bending into rows of unmarked metal ports"
+        yield "Rear view of a technician sliding a server tray back into its rail beneath overhead cable runs"
+    if re.search(r"\b(semiconductors?|lithography|silicon wafers?|chip manufacturing)\b", text):
+        yield "Wide high angle inside a semiconductor cleanroom, ceiling carriers passing above sealed fabrication machines"
+        yield "Macro side view through a chamber window, a robotic gripper moving a round silicon wafer into position"
+        yield "Raking reflected light separating silicon dies across a polished wafer during inspection under a microscope"
+    if re.search(r"\b(camera lenses|camera lens|digital cameras?|mirrorless|optical zoom)\b", text):
+        yield "Over a photographer's shoulder on a rainy street, a compact digital camera framing a passing cyclist"
+        yield "Side view of a camera lens extending, blue twilight reflected in concentric rings of optical glass"
+        yield "Wide view from behind a wildlife photographer composing a shot beside a lake in the morning mist"
     if "concert" in text:
         yield "Audience perspective, silhouettes settling into a packed auditorium as the stage lights come up"
         yield "Side stage, young orchestra playing violins together under warm footlights, shallow focus"

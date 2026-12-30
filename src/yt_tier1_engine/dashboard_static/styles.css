@@ -366,6 +366,15 @@ h1 {
 #reserve-holds:empty { display: none; }
 #produce-week { margin-top: 14px; }
 #produce-week:disabled { cursor: default; }
+#production-check { background: var(--panel-deep); padding: 16px; border: 1px solid var(--border); border-radius: 12px; margin-top: 14px; font-size: 13px; line-height: 1.55; }
+.check-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.check-heading h3 { margin: 0; font-size: 15px; }
+#check-summary { margin: 6px 0; color: var(--muted); }
+#check-alerts, .check-hold { color: #ffd490; }
+#check-stories > div, #batch-records > div { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; overflow-wrap: anywhere; }
+#check-stories span { display: block; color: var(--muted); }
+#batch-history { margin-top: 10px; }
+#batch-history summary { color: var(--accent); cursor: pointer; }
 #weekly .release-heading { margin: 20px 0 10px; padding-top: 16px; border-top: 1px solid var(--border); }
 #weekly .release-heading h3 { margin: 0; }
 #weekly .panel-heading { flex-wrap: wrap; }

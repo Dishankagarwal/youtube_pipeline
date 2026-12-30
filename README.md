@@ -99,6 +99,36 @@ citations. Automated reviews can still miss context or reject valid paraphrases.
 
 ## Saturday production
 
+When the dashboard opens, **Production checks** runs once after the queue
+syncs. It checks the render drive, Kokoro, the selected renderer, FFmpeg
+encoders, local YouTube setup and approved files. It repeats when the
+queue changes and before production. **Check again** refreshes it on demand.
+These checks make no network or model calls. The YouTube sign-in and
+channel identity are verified separately when scheduling starts.
+
+The online director prepares scene credits and spoken cues for local
+motion shots. If the storyboard is sparse, the director can add relevant
+alternative camera setups without changing narration. The laptop builds
+original fallback images, three thumbnails and a source list in
+`data/runs/<id>/prepared/`. A digest ties each cache to its approved
+script. A missing or changed file triggers a rebuild of generated artwork.
+Mismatched research or scripts stay out of production until repaired.
+Charts use the verified dataset. Actual licensed footage and optional AI
+inserts are still acquired during rendering. A sparse scene is a warning.
+Final review checks the footage that made it into the edit.
+
+The checks panel lists the last three local production attempts, their
+duration, successful renders, confirmed schedules, failed assignments,
+holds and operator pauses, stops or resumed batches. It recommends one
+experiment based on saved audience data. The online worker receives no
+channel metrics. For an optional click-through comparison, save a recent
+English-language YouTube Studio export as `data/studio_ctr.csv` with
+`Content` (YouTube video ID), `Impressions` and
+`Impressions click-through rate (%)`. The comparison uses a file saved
+within 14 days, at least three known documentaries with 500 impressions
+each, and a gap of at least one percentage point below the sample median.
+These are local experiment criteria. The dashboard reports missing data.
+
 Start the local dashboard with `python -m yt_tier1_engine dashboard`. In Discover,
 check the times in **Production queue**. **Render and schedule** authorizes
 up to three public releases. It uses finished videos first, then approved
@@ -109,7 +139,9 @@ unapproved mix, and checks visual variety and thumbnail readability. The
 editor compares new stock photos and clips to the last three available
 shot records. A failed check can move the slot to another ready story.
 Each passing video uploads privately with captions and a thumbnail before
-YouTube schedules public release. The app checks the returned release time.
+YouTube schedules public release. The dashboard reads the saved YouTube ID
+back from the channel and checks the release time before confirming the slot.
+Resuming after a lost schedule response checks that same upload first.
 
 For a local preview choose **Render only**. To release finished videos
 without starting more renders use **Schedule rendered videos**. Neither

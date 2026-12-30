@@ -297,15 +297,8 @@ def repeated_media(path, seen):
 
 
 def verify_chart(scene, dossier):
-    """Validate plotted data against the saved research before rasterizing."""
-    charts = {f"chart_{i}": value for i, value in enumerate(dossier.get("chart_datasets", []),1)}
-    expected = charts.get(scene.chart_dataset_ref)
-    chart = scene.chart_spec
-    def values(data):
-        return [(p["label"],p["value"],p["source_url"]) for p in data["points"]]
-    if (not expected or not chart or expected["unit"] != chart["unit"]
-            or values(expected) != values(chart)):
-        raise ValueError("Chart labels, units, sources or values differ from the research dossier.")
+    from . import director
+    director.verify_chart(scene, dossier)
 
 
 def shot_summary(folder):

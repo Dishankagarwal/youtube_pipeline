@@ -175,6 +175,20 @@
           <ul class="weekly-note" id="reserve-holds"></ul>
         </details>
         <button type="button" class="button button-secondary" id="sync-stories" hidden>Sync approved scripts</button>
+        <section id="production-check" aria-label="Production checks" hidden>
+          <div class="check-heading">
+            <h3>Production checks</h3>
+            <button id="check-production" class="button button-quiet" type="button">Check again</button>
+          </div>
+          <p id="check-summary" role="status"></p>
+          <div id="check-alerts"></div>
+          <div id="check-stories"></div>
+          <details id="batch-history">
+            <summary>Recent batches and next improvement</summary>
+            <p class="weekly-note" id="check-next"></p>
+            <div id="batch-records"></div>
+          </details>
+        </section>
         <p class="weekly-note" id="reserve-stories"></p>
         <p class="weekly-note">Render only keeps the videos on this laptop. You can review them before scheduling.</p>
         <div class="panel-heading release-heading">

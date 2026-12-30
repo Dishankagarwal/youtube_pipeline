@@ -133,6 +133,11 @@ def _finish(database, config, output, vid, report):
         chain = script_gen.configured_model_chain(models, task="visual")
         script = team.delegate("director", vid, "Prepare shot lists before rendering",
                                director.complete_storyboard, script, database, vid, chain, report)
+    try:
+        director.prepare_shots(script, json.loads(db.get_research_dossier(database, vid)))
+    except (ValueError, TypeError, KeyError):
+        _hold(database, vid, "Incomplete shot list, chart evidence or thumbnail concepts")
+        return
     raw = script.model_dump_json(indent=2)
     path = Path(output) / str(vid) / "script.json"
     temporary = path.with_suffix(".ready.tmp")
@@ -294,13 +299,19 @@ def refill(database, config, output, *, persist=lambda: None, bounded_pass=False
                            WHERE id=1 AND owner=?""", (message, db._utc_now(), owner))
 
 
-def render_ready(database, output, progress, limit=3):
+def render_ready(database, output, progress, limit=3, *, check_local=False):
     """Use the ready reserve only. Never call research, writing, analytics or publishing."""
     from . import render
 
     if os.getenv("TTS_PROVIDER", "").strip().lower() != "kokoro":
         raise RuntimeError("Ready-script rendering requires the local Kokoro voice.")
-    ids = inventory(database, output)["ready"][:limit]
+    if check_local:
+        from . import production_check
+        progress(0, "Verifying artwork, storage and local renderer")
+        ready = production_check.eligible(production_check.inspect(database, output), schedule=False)
+    else:
+        ready = inventory(database, output)["ready"]
+    ids = ready[:limit]
     if not ids:
         raise ValueError("No reviewed scripts are ready to render.")
     completed, failed = [], []

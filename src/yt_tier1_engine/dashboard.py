@@ -42,7 +42,7 @@ from yt_tier1_engine.script_gen import generate_script, prepare_video
 from yt_tier1_engine.upload_yt import _prepare_metadata, youtube_credential_paths
 from yt_tier1_engine.usage import set_daily_limit, usage_summary
 from yt_tier1_engine.analytics_loop import saved_performance, write_feedback
-from yt_tier1_engine import weekly, preparation
+from yt_tier1_engine import weekly, preparation, production_check
 from yt_tier1_engine import director, team
 from yt_tier1_engine import job_control
 from yt_tier1_engine.packaging_judge import packaging_checks
@@ -112,7 +112,7 @@ class JobManager:
     ) -> dict[str, Any]:
         with self._lock:
             if any(
-                (job["operation"] == operation or {job["operation"], operation} <= PRODUCTION_JOBS or (
+                (job["operation"] == operation or {job["operation"], operation} <= PRODUCTION_JOBS | {"check-production"} or (
                     "prepare" in (job["operation"], operation)
                     and {job["operation"], operation} <= {"prepare", "draft", "research"}
                 ))
@@ -174,9 +174,13 @@ class JobManager:
             if clear_request:
                 job["request"] = None
             while not waiting and job["control"] in ("pausing", "paused"):
+                if job["control"] == "pausing" and team.supervised():
+                    team.decision(None, "Operator intervention", "Paused at a safe boundary.")
                 job["control"] = "paused"
                 self._condition.wait()
             if job["control"] == "stopping":
+                if team.supervised():
+                    team.decision(None, "Operator intervention", "Stopped at a safe boundary.")
                 raise job_control.Stopped()
             if details:
                 job["request"] = dict(details, started_at=_utc_now())
@@ -304,6 +308,12 @@ class DashboardState:
     output_dir: Path
     jobs: JobManager
     online: dict | None = None
+    inspection: dict | None = None
+
+
+def _check_production(state, progress=None):
+    state.inspection = production_check.inspect(state.database_path, state.output_dir, progress=progress)
+    return {"checked": len(state.inspection["stories"])}
 
 
 def _sync_preparation(state):
@@ -413,7 +423,8 @@ def _overview(state: DashboardState) -> dict[str, Any]:
         "total": len(videos),
         "weekly": weekly.overview(state.database_path),
         "reserve": {**preparation.overview(state.database_path, state.output_dir),
-                    "online": state.online, "can_produce_week": True},
+                    "online": state.online, "can_produce_week": True,
+                    "can_check": True, "inspection": state.inspection},
         "credentials": {
             "gemini": bool(os.environ.get("GEMINI_API_KEY")),
             "youtube": bool(os.environ.get("YOUTUBE_API_KEY")),
@@ -806,13 +817,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/actions/sync-stories":
                 self._send_json(202, {"job": _sync_preparation(self.state)})
                 return
+            if path == "/api/actions/check-production":
+                check = partial(_check_production, self.state)
+                job = self.state.jobs.submit("check-production", None, check, progress_action=check)
+                self._send_json(202, {"job": job})
+                return
             if path == "/api/actions/render-ready":
                 database, output = self.state.database_path, self.state.output_dir
                 if not preparation.inventory(database, output)["ready"]:
                     raise ValueError("No approved scripts are ready to render.")
 
                 def render_ready(progress=None):
-                    result = preparation.render_ready(database, output, progress)
+                    result = preparation.render_ready(database, output, progress, check_local=True)
                     if os.getenv("STORYFOUNDRY_CLOUD_SYNC") == "1":
                         try:
                             _sync_preparation(self.state)
@@ -840,8 +856,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     try:
                         return weekly.run_weekly(self.state.database_path, self.state.config_path,
                                                  self.state.output_dir, progress, week=week,
-                                                 shorts_count=shorts_count,
-                                                 **({"from_reserve": True} if from_reserve else {"rendered_only": True}))
+                                                 shorts_count=shorts_count, check_local=True,
+                                                 from_reserve=from_reserve, rendered_only=not from_reserve)
                     finally:
                         if os.getenv("STORYFOUNDRY_CLOUD_SYNC") == "1":
                             try:
