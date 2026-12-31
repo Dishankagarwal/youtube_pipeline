@@ -15,6 +15,14 @@ MINIMUMS = {"discovered": 10, "researched": 10, "ready": 7}
 LEASE_SECONDS = 45 * 60
 
 
+class PreparationPaused(RuntimeError):
+    """Carry the HTTP status to the workflow without exposing provider text."""
+
+    def __init__(self, message, code):
+        super().__init__(message)
+        self.code = code if type(code) is int and 400 <= code < 600 else None
+
+
 def eligible_source(title, url):
     # A watch-page description is not a readable primary source.
     try:
@@ -288,11 +296,14 @@ def refill(database, config, output, *, persist=lambda: None, bounded_pass=False
         # Provider exceptions can contain URLs, headers or credentials.
         cause = exc.__cause__ or exc
         code = getattr(cause, "code", None)
-        detail = {429: "Gemini quota reached", 503: "Gemini temporarily busy"}.get(code, team.failure_summary(exc))
+        detail = {
+            429: "Gemini quota reached", 500: "Gemini service error", 502: "Gateway unavailable",
+            503: "Gemini temporarily busy", 504: "Gateway timed out", 524: "Gateway timed out",
+        }.get(code, team.failure_summary(exc))
         if str(exc).startswith("Daily Gemini limit reached"):
             detail = "Local Gemini limit reached"
         message = f"Preparation paused ({detail}). Retrying next run."
-        raise RuntimeError(message) from None
+        raise PreparationPaused(message, code) from None
     finally:
         with db._connect(database) as con:
             con.execute("""UPDATE preparation_worker SET owner=NULL, expires=0, message=?,updated_at=?

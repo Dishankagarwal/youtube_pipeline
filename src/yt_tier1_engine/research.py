@@ -561,12 +561,17 @@ def research_video(
                         "text": topic.raw_summary[:12000],
                     }
                 ]
+            direct_models = configured_model_chain(
+                config["models"].get("direct_research", "gemini-2.5-flash"),
+                task="direct_research",
+            )
+            if getattr(client, "online_preparation", False) is True:
+                # The gateway skips Search entirely. Keep the direct-source
+                # preferences first, then use the other configured research models.
+                direct_models = tuple(dict.fromkeys((*direct_models, *model_chain)))
             direct_response, _used_model = generate_content_with_fallback(
                 client,
-                model_chain=configured_model_chain(
-                    config["models"].get("direct_research", "gemini-2.5-flash"),
-                    task="direct_research",
-                ),
+                model_chain=direct_models,
                 contents=audience + _direct_source_research_prompt(
                     topic,
                     extracted_sources,

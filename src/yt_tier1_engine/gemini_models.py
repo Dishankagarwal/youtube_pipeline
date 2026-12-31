@@ -108,7 +108,8 @@ def generate_content_with_fallback(
     logger = logging.getLogger(__name__)
     from . import team
     search = task == "grounded research" and bool(getattr(config, "tools", None))
-    if search and getattr(client, "online_preparation", False) is True:
+    online = getattr(client, "online_preparation", False) is True
+    if search and online:
         raise SearchUnavailable("Online preparation uses the direct-source pipeline.")
     multiple = len(model_chain) > 1
     if not single_attempt or multiple:
@@ -141,7 +142,8 @@ def generate_content_with_fallback(
                 logger.warning("Gemini timed out on %s during %s. Trying next model.", model, task)
                 break
             except genai.errors.APIError as error:
-                if error.code in (408, 504) or error.status == "DEADLINE_EXCEEDED":
+                if (error.code in (408, 504) or (online and error.code == 524)
+                        or error.status == "DEADLINE_EXCEEDED"):
                     team.record_availability(endpoint, False)
                     if not single_attempt and model_index + 1 < len(model_chain):
                         break
@@ -162,10 +164,16 @@ def generate_content_with_fallback(
                 # Search quota. A single configured model still gets a retry.
                 if quota_error and search:
                     retry_limit = 0 if len(model_chain) > 1 else 1
-                if team.supervised() and multiple:
+                # A scoring outage may have left just one healthy endpoint.
+                # Try each remaining model first, then allow one bounded retry
+                # for a transient service failure on the last hosted model.
+                if online:
+                    last_model = model_index + 1 == len(model_chain)
+                    retry_limit = MAX_UNAVAILABLE_RETRIES if last_model and not quota_error else 0
+                elif team.supervised() and multiple:
                     retry_limit = 0
                 if retry_index < retry_limit:
-                    delay = 2**retry_index
+                    delay = 5 if online else 2**retry_index
                     logger.warning(
                         "Gemini model %s is temporarily unavailable for %s; retrying in %s "
                         "seconds (retry %s/%s).",

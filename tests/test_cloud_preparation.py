@@ -5,11 +5,11 @@ from unittest.mock import MagicMock
 
 import httpx
 import pytest
-from google.genai import types
+from google.genai import errors, types
 
 from yt_tier1_engine import (
     cloud_check, cloud_gateway, cloud_queue, cloud_store, cloud_sync, db, gemini_models,
-    preparation, script_gen, usage,
+    preparation, script_gen, team, usage,
 )
 
 
@@ -44,6 +44,50 @@ def test_hosted_checks_are_isolated(archive, tmp_path, monkeypatch):
     cloud_check.verify(archive, tmp_path / "first", "probe")
     cloud_check.verify(archive, tmp_path / "second", "resume")
     assert archive.writes == [cloud_check.CHECK]
+
+
+def test_hosted_timeout_falls_back_then_retries_last_busy_model_once(archive, tmp_path, monkeypatch):
+    database = tmp_path / "origin.db"
+    sleep = MagicMock()
+    monkeypatch.setattr(gemini_models.time, "sleep", sleep)
+    client = MagicMock(online_preparation=True)
+    send = client.models.generate_content
+    send.side_effect = [errors.APIError(524, {}), errors.APIError(503, {}), "ok"]
+    with team.supervise(database):
+        result = gemini_models.generate_content_with_fallback(
+            client, model_chain=("slow", "busy"), task="script body", contents="test",
+            config=types.GenerateContentConfig(), database_path=database)
+    assert result == ("ok", "busy")
+    assert [c.kwargs["model"] for c in send.call_args_list] == ["slow", "busy", "busy"]
+    assert sleep.call_args.args == (5,)
+    totals = usage.usage_summary(database)["today"]
+    assert totals["requests"] == 3
+    assert totals["fallbacks"] == totals["retries"] == 1
+
+
+@pytest.mark.parametrize("code,single,expected", [(503, False, 2), (429, False, 1), (503, True, 1)])
+def test_hosted_pause_reports_status_without_disclosing_provider_text(
+        archive, tmp_path, monkeypatch, code, single, expected):
+    monkeypatch.setattr(gemini_models.time, "sleep", MagicMock())
+    client = MagicMock(online_preparation=True)
+    client.models.generate_content.side_effect = errors.APIError(code, {"error": {"message": "private text"}})
+
+    def unavailable(database, *args):
+        team.record_availability("cooling", False)
+        gemini_models.generate_content_with_fallback(
+            client, model_chain=("cooling", "busy"), task="direct-source research", contents="private text",
+            config=types.GenerateContentConfig(), database_path=database, single_attempt=single)
+
+    monkeypatch.setattr(preparation, "_replenish", unavailable)
+    with pytest.raises(preparation.PreparationPaused) as failure:
+        cloud_queue.run(archive, tmp_path / "failed")
+    assert failure.value.code == code
+    assert client.models.generate_content.call_count == expected
+    saved = archive.files[cloud_store.HISTORY]
+    assert b"private text" not in gzip.decompress(saved)
+    state = cloud_store.restore(saved, tmp_path / "restarted.db", tmp_path / "runs")
+    assert state["budget"]["reserved"] == expected
+    assert "Retrying next run" in state["message"]
 
 
 def test_restart_review_import_and_consume(archive, tmp_path, monkeypatch):
