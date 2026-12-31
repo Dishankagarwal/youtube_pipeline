@@ -7,13 +7,13 @@ from pathlib import Path
 
 import yaml
 
-from yt_tier1_engine import cloud_check, cloud_store as store, db, vault
+from yt_tier1_engine import cloud_check, cloud_store as store, db, vault, weekly_coaching
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = """
 __init__ automation channel_analyst cloud_check cloud_gateway cloud_queue cloud_store cloud_sync
 db director evidence experiments gemini_models gemini_schema ingest job_control packaging_judge
-preparation research review script_gen stage supervisor team usage visual_manager writer
+preparation research review script_gen stage supervisor team usage visual_manager weekly_coaching writer
 """.split()
 WORKFLOW = ".github/workflows/storyfoundry.yml"
 
@@ -62,6 +62,8 @@ def deploy(repo):
         tree.append({"path": store.RECEIPTS, "mode": "100644", "type": "blob", "content": "[]"})
     elif not required.issubset(existing):
         raise RuntimeError("Incomplete vault history. Repair it before updating.")
+    if weekly_coaching.PATH not in existing:
+        tree.append({"path": weekly_coaching.PATH, "mode": "100644", "type": "blob", "content": "{}"})
     new = repo.api("/git/trees", "POST", {"base_tree": base, "tree": tree})["sha"]
     variable(repo, "STORYFOUNDRY_GATEWAY", endpoint)
     if new == base:

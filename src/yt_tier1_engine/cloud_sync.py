@@ -1,10 +1,10 @@
-"""One-way desktop import. Only hashes of consumed stories travel back."""
+"""Desktop story import. Its receipt contains only hashes of consumed stories."""
 import json
 import os
 import tempfile
 from pathlib import Path
 
-from . import cloud_store as store, db, preparation, script_gen, team
+from . import channel_analyst, cloud_store as store, db, preparation, script_gen, team
 
 
 def local_vault():
@@ -59,6 +59,8 @@ def _import(database, output, row, story):
             con.execute("INSERT INTO script_packages VALUES (?,?,?)", (vid, row["script_json"], now))
             con.execute("INSERT INTO preparation_items VALUES (?, 'ready', '', ?)", (vid, now))
             con.execute("INSERT INTO preparation_imports VALUES (?,?)", (story, vid))
+            if row["strategy"] in channel_analyst.STRATEGIES:
+                con.execute("INSERT INTO coaching_trials VALUES (?,?,?)", (vid, row["strategy"], now))
             con.execute("UPDATE videos SET status='SCRIPT_APPROVED',updated_at=? WHERE id=?", (now, vid))
             con.commit()
         except Exception:
@@ -83,7 +85,8 @@ def synchronize(database, output, vault=None):
         with db._connect(remote) as con:
             for vid in queues["ready"]:
                 row = con.execute("""SELECT t.*,v.id AS video_id,b.brief_json,d.dossier_json,
-                    e.excerpts_json,s.script_json FROM videos v JOIN topics t ON t.id=v.topic_id
+                    e.excerpts_json,s.script_json,c.strategy FROM videos v JOIN topics t ON t.id=v.topic_id
+                    LEFT JOIN coaching_trials c ON c.video_id=v.id
                     JOIN audience_briefs b ON b.video_id=v.id JOIN dossiers d ON d.video_id=v.id
                     JOIN research_excerpts e ON e.video_id=v.id JOIN script_packages s ON s.video_id=v.id
                     WHERE v.id=?""", (vid,)).fetchone()

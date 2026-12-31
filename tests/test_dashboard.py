@@ -415,6 +415,24 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(self._request(endpoint, method="POST", payload={})[0], 409)
         prepare.assert_called_once()
 
+    @patch("yt_tier1_engine.dashboard.weekly_review.review")
+    def test_review_week_only_runs_on_explicit_local_click(self, review):
+        endpoint = "/api/actions/review-week"
+        self.assertIsNone(self._request("/api/overview")[1]["reserve"]["review"])
+        self.assertEqual(self._request(endpoint, method="POST", payload={}, local_origin=False)[0], 403)
+        review.assert_not_called()
+        review.return_value = {"shared": True}
+        status, data, _ = self._request(endpoint, method="POST", payload={})
+        self.assertEqual(status, 202)
+        self.assertEqual(data["job"]["operation"], "review-week")
+        for _ in range(100):
+            job = self.jobs.get(data["job"]["job_id"])
+            if job["status"] in ("succeeded", "failed"):
+                break
+            time.sleep(0.01)
+        self.assertEqual(job["result"], {"shared": True})
+        review.assert_called_once()
+
     @patch("yt_tier1_engine.dashboard.write_feedback")
     def test_refresh_analytics_is_an_explicit_local_job(self, feedback):
         endpoint = "/api/actions/analytics"

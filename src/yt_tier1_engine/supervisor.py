@@ -221,11 +221,16 @@ def guidance(con, roles, *, exclude_video=None):
         if code not in {"release", "storage"} and set(roles).intersection(lesson.roles):
             notes.append(lesson.instruction)
     result = notes[:2]
-    editorial = {"performance", "audience", "trends", "seo", "writer", "director", "thumbnail", "visual"}
+    editorial = {"performance", "audience", "trends", "research", "seo", "writer", "director", "thumbnail", "visual"}
     if editorial.intersection(roles):
+        from . import weekly_coaching
         analysis = channel_analyst.status(con)
-        result.append(analysis["instruction"])
-        if analysis.get("strategy") == "pacing":
+        week = weekly_coaching.current(con)
+        if week:
+            result.extend(weekly_coaching.instructions(week, roles))
+        else:
+            result.append(analysis["instruction"])
+        if not week and analysis.get("strategy") == "pacing":
             # Calculated from numeric retention points. No source text enters a prompt.
             result.append(analysis["reason"])
         for src in analysis["sources"]:

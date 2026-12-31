@@ -91,7 +91,7 @@ def revenue(service, today):
 
 
 def experiment(snapshot, trials):
-    """Use the 28-day window only. These are local sampling rules, not YouTube cutoffs."""
+    """Compare within one window. These are local sampling rules, independent of YouTube cutoffs."""
     measured = {int(k): v["analytics"] for k, v in snapshot.items() if v["analytics"]}
     eligible = {k: row for k, row in measured.items()
                 if sum(row["market_views"].values()) >= 100}

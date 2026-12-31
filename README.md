@@ -63,6 +63,20 @@ YouTube scheduling start only on the laptop with an explicit dashboard action.
 Expand **Online preparation history** to see lifetime Gemini requests, approvals,
 average requests per approval (including retries and discovery) and reasons for holds.
 
+On Saturday, click **Review last week** beside **Render only**. It reads the
+seven completed reporting dates ending yesterday using the existing YouTube
+connection. Expand the review for retention drops, thumbnail and opening
+checks, traffic sources, Shorts and the next writing experiment. Monthly
+earnings are shown separately when already authorized. A small audience
+keeps the standard experiment, while script and thumbnail checks still apply.
+
+The report stays in `data/audience_reviews/YYYY-MM-DD.md`. With cloud sync on,
+the button shares only a date and predefined lesson choices with the private
+vault. If sharing fails, click again the same day to retry the saved review.
+Future writing sessions use the newest selection for up to 14 days from its
+end date. Existing approved scripts stay unchanged. The button never renders,
+schedules or uploads a video. Use **Render and schedule** separately when ready.
+
 The worker targets 12 discovered topics, 12 researched stories and 10 approved
 scripts in separate queues. There is no Windows scheduler. Signing in, opening
 the dashboard and checking inventory never start preparation. To inspect the

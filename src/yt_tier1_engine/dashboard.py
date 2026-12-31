@@ -42,7 +42,7 @@ from yt_tier1_engine.script_gen import generate_script, prepare_video
 from yt_tier1_engine.upload_yt import _prepare_metadata, youtube_credential_paths
 from yt_tier1_engine.usage import set_daily_limit, usage_summary
 from yt_tier1_engine.analytics_loop import saved_performance, write_feedback
-from yt_tier1_engine import weekly, preparation, production_check
+from yt_tier1_engine import weekly, preparation, production_check, weekly_review
 from yt_tier1_engine import director, team
 from yt_tier1_engine import job_control
 from yt_tier1_engine.packaging_judge import packaging_checks
@@ -424,6 +424,7 @@ def _overview(state: DashboardState) -> dict[str, Any]:
         "weekly": weekly.overview(state.database_path),
         "reserve": {**preparation.overview(state.database_path, state.output_dir),
                     "online": state.online, "can_produce_week": True,
+                    "review": weekly_review.latest(state.database_path),
                     "can_check": True, "inspection": state.inspection},
         "credentials": {
             "gemini": bool(os.environ.get("GEMINI_API_KEY")),
@@ -866,6 +867,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                 pass
 
                 job = self.state.jobs.submit("weekly", None, produce, progress_action=produce)
+                self._send_json(202, {"job": job})
+                return
+            if path == "/api/actions/review-week":
+                review = partial(weekly_review.review, self.state.database_path)
+                job = self.state.jobs.submit("review-week", None, review, progress_action=review)
                 self._send_json(202, {"job": job})
                 return
             if path == "/api/actions/analytics":

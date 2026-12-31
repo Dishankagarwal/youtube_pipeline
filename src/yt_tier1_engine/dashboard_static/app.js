@@ -226,6 +226,7 @@ function renderJobs(jobs) {
       const progressBlock = node("div", "job-progress-block");
       const progressLine = node("div", "job-progress-line");
       const activityLabels = {
+        "review-week": "Checking last week’s YouTube results",
         analytics: "Refreshing YouTube counts, watch time and traffic sources",
         ingest: "Collecting and scoring topics",
         research: "Researching and validating sources",
@@ -345,6 +346,17 @@ $("#sync-stories").onclick = async () => {
   await loadOverview();
 };
 
+$("#review-week").onclick = async () => {
+  $("#review-week").disabled = true;
+  try {
+    await request("/api/actions/review-week", {method: "POST", body: "{}"});
+    $("#review-details").open = true;
+  } catch (error) {
+    showToast(error.message, true);
+  }
+  await loadOverview();
+};
+
 $("#render-ready").onclick = async () => {
   $("#render-ready").disabled = true;
   try {
@@ -421,12 +433,58 @@ function showInspection(data, busy, checking) {
     run.failed + " failed checks", run.interventions + " operator interventions"].join(" · "))));
 }
 
+function showWeekReview(review, jobs, blocked) {
+  const job = jobs.find(j => j.operation === "review-week");
+  const busy = ["queued", "running"].includes(job?.status);
+  const failed = job?.status === "failed";
+  const button = $("#review-week");
+  button.disabled = blocked || busy;
+  button.textContent = busy ? "Reviewing…" : "Review last week";
+  const status = $("#review-status");
+  status.classList.toggle("warning", failed || Boolean(review?.stale));
+  const delivery = review?.stale ? "Guidance expired" : review?.shared ?
+    "Shared with the agents for new scripts" : "Saved on this laptop";
+  const range = review && [review.start, review.end].map(day =>
+    new Date(day + "T12:00:00").toLocaleDateString(undefined, {month: "short", day: "numeric"})).join(" – ");
+  status.textContent = busy ? (job.progress || 0) + "% · " + job.progress_message :
+    failed ? job.error : review ? range + " · " + delivery :
+    "Review the last 7 completed days on YouTube. Guidance applies to future scripts only.";
+  $("#review-details").hidden = !review;
+  if (!review) return;
+  const content = $("#review-content");
+  if (content.dataset.captured === review.captured && content.dataset.delivery === delivery) return;
+  content.dataset.captured = review.captured;
+  content.dataset.delivery = delivery;
+  const list = node("ul");
+  for (const tip of review.tips) list.append(node("li", "", tip));
+  const totals = node("div", "review-totals");
+  for (const [label, value] of [["Views", review.views], ["Minutes watched", review.minutes],
+    ["Subscribers gained", review.subscribers], ["US, UK, CA, AU views", review.market_views ?? "Unreported"]]) {
+    const metric = node("div");
+    metric.append(node("span", "", label), node("strong", "", String(value)));
+    totals.append(metric);
+  }
+  content.replaceChildren(
+    totals,
+    node("h4", "", review.stale ? "Previous guidance" : "Guidance for new scripts"),
+    node("p", "", review.reason), list,
+    node("h4", "", "Video results · " + range)
+  );
+  for (const film of review.films) content.append(node("p", "", film));
+  for (const note of [review.comparison, review.shorts]) if (note) content.append(node("p", "", note));
+  if (review.unavailable.length) content.append(node("p", "", "Missing data for " + review.unavailable.join(", ")));
+  const income = review.income;
+  const earned = Number.isFinite(income.usd) ? "$" + income.usd.toFixed(2) + " estimated" : income.status;
+  content.append(node("p", "", "Monthly goal $" + review.goal.toLocaleString() + " · " + income.month + " · " + earned));
+}
+
 function renderWeekly(rows, jobs, reserve) {
   const job = jobs.find(j => ["weekly", "render-ready"].includes(j.operation));
   const active = ["queued", "running"].includes(job?.status);
   const online = reserve.online;
   const syncing = jobs.some(j => j.operation === "sync-stories" && ["queued","running"].includes(j.status));
   const checking = jobs.some(j => j.operation === "check-production" && ["queued","running"].includes(j.status));
+  showWeekReview(reserve.review, jobs, active || syncing || checking);
   $("#production-check").hidden = !reserve.can_check;
   const inspection = reserve.inspection;
   if (reserve.can_check) {

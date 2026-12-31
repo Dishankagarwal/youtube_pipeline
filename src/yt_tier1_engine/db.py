@@ -259,6 +259,12 @@ def initialize_database(database_path: str | Path) -> None:
             )
         """)
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS weekly_reviews (
+                end_date TEXT PRIMARY KEY, brief TEXT NOT NULL, summary TEXT,
+                shared INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS coaching_trials (
                 video_id INTEGER PRIMARY KEY REFERENCES videos(id),
                 strategy TEXT NOT NULL, assigned_at TEXT NOT NULL

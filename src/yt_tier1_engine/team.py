@@ -299,10 +299,12 @@ def delegate(role, vid, task_label, action, /, *args, **kwargs):
 
 
 def record_trial(vid):
+    from . import weekly_coaching
     context = _current.get()
     if context:
         with db._connect(context[0]) as con:
-            strategy = channel_analyst.status(con)["strategy"]
+            week = weekly_coaching.current(con)
+            strategy = week["strategy"] if week else channel_analyst.status(con)["strategy"]
             con.execute("INSERT OR REPLACE INTO coaching_trials VALUES (?,?,?)",
                         (vid, strategy, db._utc_now()))
 

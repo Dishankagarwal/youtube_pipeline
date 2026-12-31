@@ -1,6 +1,6 @@
 import gzip
 import json
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import MagicMock
 
 import httpx
@@ -9,7 +9,7 @@ from google.genai import errors, types
 
 from yt_tier1_engine import (
     cloud_check, cloud_gateway, cloud_queue, cloud_store, cloud_sync, db, gemini_models,
-    preparation, script_gen, team, usage,
+    preparation, script_gen, team, usage, weekly_coaching, channel_analyst,
 )
 
 
@@ -44,6 +44,31 @@ def test_hosted_checks_are_isolated(archive, tmp_path, monkeypatch):
     cloud_check.verify(archive, tmp_path / "first", "probe")
     cloud_check.verify(archive, tmp_path / "second", "resume")
     assert archive.writes == [cloud_check.CHECK]
+
+
+def test_weekly_selection_guides_online_writer_and_follows_the_import(archive, tmp_path, monkeypatch):
+    archive.files[weekly_coaching.PATH] = b"{}"
+    weekly_coaching.share(archive, {"end": str(date.today() - timedelta(days=1)),
+                                    "strategy": "opening", "lessons": ["thumbnail"]})
+    monkeypatch.setattr(preparation.ingest, "ingest_topics", cloud_check._discover)
+    monkeypatch.setattr(preparation.research, "research_video", cloud_check._research)
+
+    def draft(video_id, **kwargs):
+        assert channel_analyst.STRATEGIES["opening"] in team.brief("writer")
+        assert weekly_coaching.LESSONS["thumbnail"][1] in team.brief("seo")
+        assert weekly_coaching.LESSONS["thumbnail"][1] not in team.brief("writer")
+        cloud_check._draft(video_id=video_id, **kwargs)
+        team.record_trial(video_id)
+
+    monkeypatch.setattr(script_gen, "prepare_video", draft)
+    cloud_queue.run(archive, tmp_path / "host")
+    database = tmp_path / "desktop.db"
+    db.initialize_database(database)
+    db.create_topic_video(database, "Existing", "https://example.org/other")
+    assert cloud_sync.synchronize(database, tmp_path / "desktop", archive)["imported"] == 1
+    with db._connect(database) as con:
+        assert con.execute("SELECT strategy FROM coaching_trials WHERE video_id=2").fetchone()[0] == "opening"
+    assert "weekly_reviews" not in cloud_store.TABLES
 
 
 def test_hosted_timeout_falls_back_then_retries_last_busy_model_once(archive, tmp_path, monkeypatch):

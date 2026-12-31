@@ -6,7 +6,7 @@ import time
 from datetime import date
 from pathlib import Path
 
-from . import cloud_store as store, db, gemini_models, job_control, preparation, usage
+from . import cloud_store as store, db, gemini_models, job_control, preparation, usage, weekly_coaching
 
 DAILY_LIMIT = 48
 PASS_LIMIT = 24
@@ -42,6 +42,7 @@ def run(vault, root, *, config=Path("config/niche_config.yaml"), history=store.H
         save("Daily Gemini allowance reached. Retrying tomorrow.", prior)
         return
 
+    weekly_coaching.install(vault, database)
     usage.set_daily_limit(database, used + allowance)
     deadline = time.monotonic() + PASS_SECONDS
 

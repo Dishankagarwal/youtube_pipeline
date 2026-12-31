@@ -43,6 +43,14 @@ Pop-Location
 
 ## Dashboard and recovery
 
+**Review last week** is a manual desktop action. The existing preparation
+workflow reads the latest selection from `preparation/coaching.json` before
+writing. It accepts only a date, a known experiment and known lesson names.
+Detailed reports, revenue and YouTube tokens remain on the laptop. The
+deployer initializes an empty selection once and preserves subsequent reviews.
+A missing, invalid or expired selection leaves standard preparation available.
+No extra schedule or Cloudflare permission is required.
+
 Use `STORYFOUNDRY_CLOUD_SYNC=1`, `STORYFOUNDRY_VAULT_REPO=Dishankagarwal/storyfoundry-vault` and `STORYFOUNDRY_VAULT_AUTH=git` in the local ignored `.env`. Restart the dashboard after changing these settings. Opening the page imports reviewed packages, and **Sync approved scripts** retries on demand. The local four-second status refresh makes no GitHub calls. A completed render triggers a separate sync so the online reserve can be replenished.
 
 The private vault keeps versioned preparation data in `preparation/queue.json.gz`. The test fixture uses `check.json.gz`. Only source URL hashes go back to `consumed.json` during sync. New local IDs are assigned on import. Existing matching stories retain their original state. A failed receipt write can be retried safely.

@@ -190,6 +190,50 @@ def saved_performance(database_path: Path, video_id: int) -> dict | None:
         return None
 
 
+def collect(database_path, start, end, *, refresh, report_progress, allow_partial=False):
+    """Read a window without replacing the dashboard's 28-day files."""
+    rows, missing, unavailable, snapshot = [], [], [], {}
+    service = None
+    uploads = uploaded_videos(database_path)
+    report_progress(5, "Reading YouTube video totals" if refresh else "Loading uploads")
+    stats = _video_stats([v for _, v in uploads if re.fullmatch(r"[a-zA-Z0-9_-]+", v)]) if refresh and uploads else {}
+    captured = datetime.now().astimezone().isoformat(timespec="seconds")
+    for index, (local_id, video_id) in enumerate(uploads):
+        label = f"#{local_id}"
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", video_id):
+            missing.append(label)
+            continue
+        if service is None:
+            service = _service()
+        report_progress(20 + round(70 * index / len(uploads)), f"Checking watch data for video #{local_id}")
+        try:
+            counts = stats.get(video_id, {})
+            item = _measure(service, label, video_id, start, end, counts.get("runtime", 0), unavailable)
+            if refresh:
+                sources = _rows(service.reports().query(
+                    ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(),
+                    filters=f"video=={video_id}", dimensions="insightTrafficSourceType",
+                    metrics="views,estimatedMinutesWatched",
+                ), unavailable, f"{label} traffic sources")
+                snapshot[str(local_id)] = {
+                    "captured": captured, "start": str(start), "end": str(end),
+                    "counts": counts, "analytics": asdict(item) if item else None,
+                    "sources": sorted(sources, key=lambda row: row[1], reverse=True),
+                }
+        except Stopped:
+            raise
+        except Exception as error:
+            if allow_partial:
+                unavailable.append(f"{label} analytics")
+                continue
+            raise RuntimeError(f"YouTube Analytics failed for {label} ({type(error).__name__}).") from error
+        if item:
+            rows.append(item)
+        else:
+            missing.append(label)
+    return service, captured, rows, missing, unavailable, snapshot
+
+
 def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run: bool = False,
                    refresh: bool = False, progress: Callable[[int, str], None] | None = None) -> Path:
     database_path = Path(database_path)
@@ -200,49 +244,15 @@ def write_feedback(database_path: Path, output: Path, *, days: int = 28, dry_run
     end = date.today() - timedelta(days=1)
     start = end - timedelta(days=days - 1)
     rows = []
-    missing = []
-    unavailable = []
+    missing, unavailable = [], []
     if dry_run:
         rows = [
             Performance("Sample A", 1200, 7200, 360, 60, 18, 72, (7, 22, 23)),
             Performance("Sample B", 800, 2400, 180, 30, 4, 41, (15, 4, 5)),
         ]
     else:
-        service = None
-        uploads = uploaded_videos(database_path)
-        report_progress(5, "Reading YouTube video totals" if refresh else "Loading uploads")
-        stats = _video_stats([v for _, v in uploads if re.fullmatch(r"[a-zA-Z0-9_-]+", v)]) if refresh and uploads else {}
-        captured = datetime.now().astimezone().isoformat(timespec="seconds")
-        for index, (local_id, video_id) in enumerate(uploads):
-            label = f"#{local_id}"
-            if not re.fullmatch(r"[a-zA-Z0-9_-]+", video_id):
-                missing.append(label)
-                continue
-            if service is None:
-                service = _service()
-            report_progress(20 + round(70 * index / len(uploads)), f"Checking watch data for video #{local_id}")
-            try:
-                counts = stats.get(video_id, {})
-                item = _measure(service, label, video_id, start, end, counts.get("runtime", 0), unavailable)
-                if refresh:
-                    sources = _rows(service.reports().query(
-                        ids="channel==MINE", startDate=start.isoformat(), endDate=end.isoformat(),
-                        filters=f"video=={video_id}", dimensions="insightTrafficSourceType",
-                        metrics="views,estimatedMinutesWatched",
-                    ), unavailable, f"{label} traffic sources")
-                    snapshot[str(local_id)] = {
-                        "captured": captured, "start": str(start), "end": str(end),
-                        "counts": counts, "analytics": asdict(item) if item else None,
-                        "sources": sorted(sources, key=lambda row: row[1], reverse=True),
-                    }
-            except Stopped:
-                raise
-            except Exception as error:
-                raise RuntimeError(f"YouTube Analytics failed for {label} ({type(error).__name__}).") from error
-            if item:
-                rows.append(item)
-            else:
-                missing.append(label)
+        service, captured, rows, missing, unavailable, snapshot = collect(
+            database_path, start, end, refresh=refresh, report_progress=report_progress)
 
     report_progress(95, "Saving the local performance report")
     report = _report(rows, missing, start, end, dry_run)
