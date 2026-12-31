@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import html
+import hashlib
 import json
 import logging
 import os
 import re
+import shutil
+import tempfile
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -819,6 +822,62 @@ def _render_evidence_card(
     image.save(path, format="PNG", optimize=True)
 
 
+def _art_key(script):
+    return hashlib.sha256(("art-v1\n" + script.model_dump_json()).encode()).hexdigest()
+
+
+def prepared_art(script, folder):
+    """Only reuse artwork bound to the exact approved script and shot list."""
+    path = Path(folder) / "prepared"
+    if not getattr(script, "creative_plan", None) or not (path / "credits.json").is_file():
+        return None
+    try:
+        manifest = json.loads((path / "credits.json").read_text(encoding="utf8"))
+        if manifest["script"] != _art_key(script):
+            return None
+        required = {f"thumbnail_{n}.png" for n in (1, 2, 3)}
+        required.update(f"scene_{s.scene_id}.png" for s in script.scenes if s.visual_type != "custom_chart")
+        if (not path.is_symlink() and set(manifest["files"]) == required and
+                all(not (path / name).is_symlink() and
+                    hashlib.sha256((path / name).read_bytes()).hexdigest() == manifest["files"][name]
+                    for name in required)):
+            return path
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def prepare_art(script, folder):
+    """Build local fallback artwork and thumbnails once. No model or stock requests."""
+    from . import studio
+    from .job_control import checkpoint
+
+    target = Path(folder) / "prepared"
+    if prepared_art(script, folder):
+        return
+    if target.is_symlink() or target.resolve().parent != Path(folder).resolve():
+        raise ValueError("Unexpected prepared artwork folder.")
+    target.mkdir(exist_ok=True)
+    title = script.selected_title + " " + script.topic_title
+    with tempfile.TemporaryDirectory(dir=target) as stage:
+        stage = Path(stage)
+        generate_thumbnails(script=script, output_dir=stage)
+        for i, scene in enumerate(script.scenes):
+            checkpoint()
+            if scene.visual_type != "custom_chart":
+                image = studio.scene_art(scene, title, i, len(script.scenes))
+                image.save(stage / f"scene_{scene.scene_id}.png", compress_level=2)
+        manifest = {"script": _art_key(script), "files": {},
+                    "scenes": [{"id": s.scene_id, "sources": s.source_urls,
+                                "type": s.visual_type} for s in script.scenes]}
+        for path in stage.glob("*.png"):
+            manifest["files"][path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            path.replace(target / path.name)
+        marker = stage / "credits.json"
+        marker.write_text(json.dumps(manifest, indent=2), encoding="utf8")
+        marker.replace(target / marker.name)
+
+
 def render_scene_visuals(
     *,
     database_path: str | Path,
@@ -841,6 +900,7 @@ def render_scene_visuals(
     if planned:
         from . import studio
         topic = selected_title + " " + getattr(script, "topic_title", "")
+        art = prepared_art(script, visual_directory.parent)
         seen = set()
     report = progress_callback or (lambda _progress, _message: None)
     for index, scene in enumerate(scenes, start=1):
@@ -870,7 +930,12 @@ def render_scene_visuals(
             if planned and path and studio.repeated_media(path, seen):
                 report(round(100*index/len(scenes)), "Replacing repeated stock with original artwork")
                 path = None
-            if path is None and planned and studio.subject(topic):
+            if path is None and planned and art:
+                name = f"illustrated_{scene_id}.png" if studio.subject(topic) else f"scene_{scene_id}_fallback.png"
+                path = visual_directory / name
+                shutil.copyfile(art / f"scene_{scene_id}.png", path)
+                generated[scene_id] = SceneVisual(scene_id, path, False, cutaway)
+            elif path is None and planned and studio.subject(topic):
                 path = visual_directory / f"illustrated_{scene_id}.png"
                 studio.scene_art(scene, topic, index-1, len(scenes)).save(path)
                 generated[scene_id] = SceneVisual(scene_id, path, False, cutaway)
@@ -896,7 +961,9 @@ def render_scene_visuals(
                 continue
             _render_chart(scene, selected_title, dossier, path)
         elif visual_type in {"callout_card", "primary_doc"}:
-            if planned:
+            if planned and art:
+                shutil.copyfile(art / path.name, path)
+            elif planned:
                 studio.scene_art(scene, topic, index-1, len(scenes)).save(path)
             else:
                 _render_evidence_card(scene, selected_title, dossier, path)
@@ -982,9 +1049,14 @@ def generate_thumbnails(*, script: Any, output_dir: str | Path) -> list[Path]:
         raise ValueError("Script package must contain exactly three thumbnail concepts.")
     destination = Path(output_dir)
     destination.mkdir(parents=True, exist_ok=True)
+    art = prepared_art(script, destination)
     paths = []
     for index, concept in enumerate(concepts):
         path = destination / f"thumbnail_{index+1}.png"
+        if art:
+            shutil.copyfile(art / path.name, path)
+            paths.append(path)
+            continue
         from .studio import best_poster, subject
         title = _optional_value(script, "selected_title", "") or ""
         topic = title + " " + (getattr(script, "topic_title", "") or "")

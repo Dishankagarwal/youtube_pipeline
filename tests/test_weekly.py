@@ -102,6 +102,33 @@ def test_shorts_schedule_once_and_verify_parent(batch, tmp_path, monkeypatch, lo
     assert weekly.overview(database)[0]["shorts"][0]["youtube_id"]=="one"
 
 
+def test_visual_hold_selects_a_new_story_before_upload(batch, tmp_path, monkeypatch):
+    from yt_tier1_engine import studio
+
+    database, service, _ = batch
+    first = weekly._candidates(database)[0]
+
+    def render(video_id, output_dir, **kwargs):
+        folder = output_dir / str(video_id)
+        folder.mkdir(exist_ok=True)
+        (folder / "final.mp4").write_bytes(b"render")
+        db.transition_video(database, video_id, "RENDERED")
+
+    def inspect(folder, script):
+        uses = 19 if folder.name == str(first) else 2
+        shots = dict(edited_scenes=14, animation_uses={"handset": uses})
+        return dict(shots=shots, issues=studio.check_mix(shots, 14), warnings=[], choice=2)
+
+    monkeypatch.setattr(weekly.render, "build_approved_video", render)
+    monkeypatch.setattr(studio, "quality", inspect)
+    result = weekly.run_weekly(database, None, tmp_path)
+    assert result["held"] == [first]
+    assert db.get_upload_record(database, first)["status"] == "RENDERED"
+    sent = [c.args[1] for c in weekly.upload_yt.upload_video.call_args_list]
+    assert first not in sent and len(set(sent)) == len(sent) == 3
+    assert service.videos.return_value.update.call_count == 3
+
+
 def test_every_specialist_has_a_visible_brief(batch):
     database, _, _ = batch
     team = weekly.team
@@ -218,6 +245,38 @@ def test_once_per_slot(batch, tmp_path):
         assert row["phase"] == "scheduled" and row["video_id"] != 1
 
 
+def test_schedule_only_takes_existing_render_and_leaves_other_slots_free(batch, tmp_path, monkeypatch):
+    from yt_tier1_engine import preparation
+    database, service, _ = batch
+    vid = weekly._candidates(database)[0]
+    with db._connect(database) as con:
+        con.execute("UPDATE videos SET status='RENDERED' WHERE id=?", (vid,))
+        con.execute("INSERT INTO script_packages (video_id,script_json,created_at) VALUES (?, '{}', ?)",
+                    (vid, db._utc_now()))
+    preparation._mark(database, vid, "ready")
+    (tmp_path / str(vid)).mkdir()
+    (tmp_path / str(vid) / "final.mp4").write_bytes(b"movie")
+    monkeypatch.setattr("yt_tier1_engine.studio.quality", lambda *_: dict(issues=[], warnings=[], choice=1))
+    monkeypatch.setattr(weekly, "ingest_topics", MagicMock(side_effect=AssertionError("Discovery")))
+    monkeypatch.setattr(weekly.script_gen, "prepare_video", MagicMock(side_effect=AssertionError("Writing")))
+    monkeypatch.setattr(weekly.render, "build_approved_video", MagicMock(side_effect=AssertionError("Render")))
+    weekly.run_weekly(database, None, tmp_path, rendered_only=True)
+    assert [r["phase"] for r in weekly.overview(database)] == ["scheduled", "open", "open"]
+    assert service.videos.return_value.update.call_count == 1
+
+
+def test_manager_skips_attack_research_before_generating_or_uploading(batch, tmp_path):
+    database, _, _ = batch
+    first = weekly._candidates(database)[0]
+    with db._connect(database) as con:
+        con.execute("UPDATE topics SET source_title=? WHERE id=(SELECT topic_id FROM videos WHERE id=?)",
+                    ("Cryptanalysis research", first))
+    result = weekly.run_weekly(database, None, tmp_path)
+    assert result["held"] == [first]
+    assert db.get_upload_record(database, first)["status"] == "DISCOVERED"
+    assert first not in [call.args[1] for call in weekly.upload_yt.upload_video.call_args_list]
+
+
 def test_unsupported_held(batch, tmp_path):
     database, _, script = batch
     script.editorial_review.findings[0].verdict = "uncertain"
@@ -246,6 +305,39 @@ def test_uncertain_upload_never_repeated(batch, tmp_path):
     with pytest.raises(RuntimeError, match="unconfirmed"):
         weekly.run_weekly(database, None, tmp_path)
     assert weekly.upload_yt.upload_video.call_count == 1
+
+
+def test_one_click_uses_only_ready_backups_and_skips_failed_audio(batch, tmp_path, monkeypatch):
+    from yt_tier1_engine import preparation, studio
+    database, service, _ = batch
+    ready = weekly._candidates(database)
+    with db._connect(database) as con:
+        con.execute("UPDATE videos SET status='SCRIPT_APPROVED' WHERE id>1")
+        for vid in ready:
+            con.execute("INSERT INTO preparation_items VALUES (?, 'ready', '', ?)", (vid, db._utc_now()))
+    monkeypatch.setattr(preparation, "inventory", lambda *a: {"rendered": [], "ready": ready})
+    monkeypatch.setattr(weekly, "ingest_topics", MagicMock(side_effect=AssertionError("discovery")))
+    monkeypatch.setattr(weekly.script_gen, "prepare_video", MagicMock(side_effect=AssertionError("writing")))
+    monkeypatch.setattr(studio, "quality", lambda *a: dict(issues=[], warnings=[], choice=2))
+    monkeypatch.setattr(weekly.render, "check_release_media", MagicMock(
+        side_effect=[weekly.render.MediaHold("Bad audio"), "OK", "OK", "OK"]))
+    def build(video_id, visual_models, **kwargs):
+        assert not visual_models
+        folder = tmp_path / str(video_id)
+        folder.mkdir()
+        (folder / "final.mp4").write_bytes(b"render")
+        db.transition_video(database, video_id, "RENDERED")
+    monkeypatch.setattr(weekly.render, "build_approved_video", build)
+    week = weekly.overview(database)[0]["slot"]
+    result = weekly.run_weekly(database, None, tmp_path, from_reserve=True, week=week)
+    assert result["scheduled"] == ready[1:]
+    assert result["held"] == [ready[0]]
+    assert service.videos.return_value.update.call_count == 3
+    assert [c.args[1] for c in weekly.upload_yt.upload_video.call_args_list] == ready[1:]
+    assert all(row["phase"] == "scheduled" for row in weekly.overview(database))
+    with pytest.raises(ValueError, match="No approved"):
+        weekly.run_weekly(database, None, tmp_path, from_reserve=True, week=week)
+    assert weekly.upload_yt.upload_video.call_count == 3
 
 
 def test_no_late_release(batch):

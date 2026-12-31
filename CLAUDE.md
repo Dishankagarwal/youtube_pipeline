@@ -2,6 +2,22 @@
 
 ## Agent handoffs
 
+The production supervisor is a local reviewer over the manager and 16
+specialists. Keep one `supervisor_reviews` row per finished `agent_work`
+record. Use fixed role-specific lessons in `supervisor.py`. Keep historical
+decisions, provider errors and raw web text out of model instructions.
+Preserve the difference between an observed task and an explicit approval.
+Judge shot coverage across the story and recheck visual revisions without
+changing approved narration. Reconcile completed slots before archiving.
+
+`channel_analyst.py` uses live 28-day metrics for reversible documentary
+experiments. `channel_reviews` holds observations and `coaching_trials`
+records the strategy used for each supervised script. Keep the monthly
+channel goal separate from the audience experiment. Read estimated revenue
+for the previous calendar month only with the monetary grant. Explicit
+`analytics --refresh --revenue` opts in. Ordinary production and dry runs
+must never request new monetary permission. Keep income out of model prompts.
+
 Keep one dashboard brief per role in `team.BRIEFS`. Send only the relevant
 briefs to existing model calls. Review ranges, units, attribution and forecasts
 against primary excerpts. Never add regional claims to force market relevance.
@@ -12,12 +28,24 @@ unpublished. The publisher only validates a private upload plan in that mode.
 
 ## Motion editing
 
-`director.Direction.beats` are optional spoken cues from the script request.
+Supervised scripts use `writer.py` for the scene contract and local recovery.
+Describe the 8–24 scene range in the prompt and schema description. Enforce it
+in BodyPass. Array bounds on the Gemini request exceed its schema state limit.
+Retry instructions must come from fixed supervisor lessons. The writer leaves
+detailed shots to the director. Manual and older scripts may supply optional
+`director.Direction.beats` spoken cues with the script request.
 `montage.py` schedules them after narration timing and before either renderer.
 `stage.py` and `stage.glsl` render original local 3D inserts. Keep the shader
 in package data. Edited scenes play once without a second zoom or title overlay.
 Use `motion-preview` for offline checks. Keep generated illustrations opt-in,
 preserve stock licenses and retain source and chart verification.
+
+On supervised renders, `director.complete_storyboard` can recover missing
+spoken cues with one cached visual-only request. Preserve approved narration.
+Share one `VisualManager` across the entire film. Keep the limits on model
+reuse, duplicate detection and per-film image calls in `visual_manager.py`.
+Check the rendered shot lists with `studio.check_mix` before scheduling.
+Keep synthetic disclosure in YouTube metadata and labels out of the artwork.
 
 ## StoryFoundry 2.0 phases 10–12
 
@@ -36,8 +64,8 @@ studio.py creates local artwork and visual checks. weekly.py runs these before
 automated QA. shorts.py exports caption-aligned edits and schedules them only
 with explicit weekly opt-in. Preserve story_shorts reservations across retries.
 An uncertain upload or caption insert needs Studio review. experiments.py
-compares sibling clips during analytics refresh. Only Shorts ranking can
-change automatically. agent_versions stores the latest evidence and
+compares sibling clips during analytics refresh. Shorts ranking changes
+independently of documentary coaching. agent_versions stores the latest evidence and
 strategy_changes records each version change. Never weaken the review gates.
 
 ## StoryFoundry 2.0 phase 2
@@ -63,12 +91,45 @@ dashboard shows estimated narration time. No TTS speed or rendering changes.
 
 ## Weekly production
 
-The Discover panel now has a separate opt-in weekly action. It authorizes
-automatic evidence and media gates plus scheduled public release for eligible
-StoryFoundry projects. Manual paths retain human gates. See README for timing
+The online director compiles source credits, local motion cues and alternative
+shots into the script package in `director.prepare_shots`. This step must
+preserve reviewed narration and require no external media or model calls.
+Keep `production_check.py` on the laptop. Its inspection validates the
+package, prepares cached original artwork and thumbnails, and identifies
+eligible stories independently of the queue counts. Use a fresh inspection
+for dashboard production. Keep UI refreshes from repeating this work.
+Confirm the remote ID and release time before recording a successful schedule.
+Recent batch counts come from existing agent assignments. Keep Studio CTR
+exports and channel metrics local.
+
+`preparation.py` owns a separate `refill` command and worker lease. Keep the
+laptop free of automatic preparation jobs. Do not start one on sign-in,
+on a timer, or when a user opens the dashboard.
+Keep the three stage targets independent. Only scripts with saved readable
+research, Gate 1 support and a preparation record enter the render queue.
+The dashboard's Render action uses only reviewed material and makes no
+YouTube calls. Its Schedule action passes `rendered_only=True` and cannot
+fall through to discovery or script generation. Keep manual approvals,
+legacy weekly entry points and upload recovery separate.
+
+The combined **Render and schedule** action requires explicit rendering and
+scheduling authorization for the displayed week. It passes `from_reserve=True`,
+uses only prepared stories, checks audio and captions, and can substitute
+another approved story after a hold. Keep it free of discovery and Gemini
+writing or storyboard calls. Manual paths retain human gates. See README for timing
 and recovery. SQLite weekly_production reserves slots before work. Never reset
 an ambiguous uploading phase without checking Studio. The local worker owns
-production and optional private vault backups. GitHub Actions runs CI only.
+production and optional private vault backups. The main repository runs CI.
+The separate private vault can run preparation through the Cloudflare Worker.
+Use `cloud/deploy_vault.py` for allowlisted changes. See `cloud/README.md`.
+Keep the gateway secret in Cloudflare. Keep YouTube access and the desktop DB
+on the laptop. Use isolated fixtures for hosted checks. Keep automatic sync
+limited to dashboard opening and production completion, with no periodic GitHub calls.
+
+`evidence.py` challenges supervised research before writing. Keep original
+fact and chart IDs when filtering claims. Check exact quotes against stored
+articles and require independent origins for consequential claims. The
+writer sees only accepted evidence. A failed central claim ends the attempt.
 
 Weekly maintenance refreshes 28-day analytics before scripting. After a successful
 vault backup, it verifies local masters and processed StoryFoundry uploads before

@@ -65,6 +65,8 @@ class YouTubeConnectionTests(unittest.TestCase):
             }}))
             for options, scopes in [
                 ({"analytics": True}, ["yt-analytics.readonly", "youtube.readonly"]),
+                ({"analytics": True, "revenue": True},
+                 ["yt-analytics.readonly", "youtube.readonly", "yt-analytics-monetary.readonly"]),
                 ({"captions": True}, ["youtube.force-ssl"]),
                 ({}, ["youtube.upload"]),
             ]:
@@ -184,6 +186,18 @@ class GateTwoTests(unittest.TestCase):
         self.assertEqual(plan.privacy, "private")
         self.assertEqual(plan.thumbnail_path.name, "thumbnail_1.png")
         self.assertEqual(plan.captions_path.name, "captions.srt")
+
+    def test_verified_script_excludes_rejected_dossier_sources(self):
+        self.rendered()
+        transition_video(self.db, self.video_id, "QA_APPROVED")
+        script = {"selected_title": "A science story", "description": "Background",
+                  "source_urls": ["https://source.test/accepted"], "verified_evidence": {"fact_1": {}}}
+        dossier = {"source_urls": ["https://source.test/rejected"]}
+        with (patch("yt_tier1_engine.upload_yt.get_script_package", return_value=json.dumps(script)),
+              patch("yt_tier1_engine.upload_yt.get_research_dossier", return_value=json.dumps(dossier))):
+            plan = upload_video(self.db, self.video_id, output_dir=self.root, dry_run=True)
+        self.assertIn("https://source.test/accepted", plan.metadata.description)
+        self.assertNotIn("https://source.test/rejected", plan.metadata.description)
 
     def test_cli_prints_studio_link_for_uploaded_watch_url(self):
         with patch("yt_tier1_engine.upload_yt.upload_video", return_value="https://www.youtube.com/watch?v=abc123"), \

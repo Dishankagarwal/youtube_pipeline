@@ -87,6 +87,7 @@ class AudienceResponse(CandidateScoreResponse):
     scores: list[AudienceScore]
 
 
+SAMPLE_HEADER = "# Sample YouTube feedback"
 MARKETS = {"US": "United States", "GB": "United Kingdom", "CA": "Canada", "AU": "Australia"}
 
 
@@ -485,7 +486,7 @@ def _score_batch(
             "stories outside these markets at most 4. "
         )
     from . import team
-    prompt = team.brief("trends", "audience") + rubric + (
+    prompt = team.brief("manager", "trends", "audience") + rubric + (
         "Score each candidate for its likely appeal to English-speaking viewers "
         "in the target markets. Score topical relevance and "
         "explanatory potential from 1 (weak) to 10 (strong); do not infer RPM or "
@@ -595,6 +596,7 @@ def ingest_topics(
     sec_user_agent: str | None = None,
     limit: int = 10,
     progress_callback: Callable[[int, str], None] | None = None,
+    source_filter: Callable[[Candidate], bool] | None = None,
 ) -> IngestResult:
     report = progress_callback or (lambda _progress, _message: None)
     report(3, "Loading topic sources and ingestion settings")
@@ -613,6 +615,8 @@ def ingest_topics(
     )
     known_urls = existing_topic_urls(database_path)
     unseen = [candidate for candidate in candidates if candidate.url not in known_urls]
+    if source_filter:
+        unseen = [candidate for candidate in unseen if source_filter(candidate)]
     if not unseen:
         report(96, "No new candidate topics were found")
         return IngestResult(queued_count=0, warnings=tuple(warnings))

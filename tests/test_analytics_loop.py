@@ -50,3 +50,17 @@ def test_offline_cli_and_sample_exclusion(tmp_path, monkeypatch):
     assert _read_feedback(output) == ""
     assert main(args + ["--days", "0"]) == 2
     service.assert_not_called()
+
+
+def test_temporary_retention_error_keeps_other_metrics():
+    service = Mock()
+    execute = service.reports.return_value.query.return_value.execute
+    outage = RuntimeError("backend error")
+    outage.resp = Mock(status=500)
+    execute.side_effect = [{"rows": [[50, 110, 132, 40, 3]]}, {"rows": [["GB", 20]]}, outage]
+    unavailable = []
+    result = analytics._measure(service, "#5", "abc", date.today(), date.today(), 300, unavailable)
+    assert result.views == 50 and result.share == 40
+    assert result.intro is result.drop is None
+    assert unavailable == ["#5 retention"]
+    execute.assert_called_with(num_retries=1)

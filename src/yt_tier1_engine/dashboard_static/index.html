@@ -162,12 +162,48 @@
       <section id="weekly" class="panel" aria-label="Weekly production">
         <div class="panel-heading">
           <div>
-            <p class="eyebrow">Weekly production · New York time</p>
-            <h2>Three releases from one session</h2>
+            <p class="eyebrow">Background preparation</p>
+            <h2>Production queue</h2>
           </div>
-          <button id="weekly-start" class="button button-primary" type="button" disabled>Produce &amp; schedule</button>
+          <div class="queue-actions">
+            <button id="review-week" class="button button-secondary" type="button" disabled>Review last week</button>
+            <button id="render-ready" class="button button-secondary" type="button" disabled>Render ready scripts</button>
+          </div>
         </div>
-        <p class="panel-intro">This authorizes automatic script and video checks, private uploads and public release on StoryFoundry at the times below. General audience · Synthetic disclosure on. Keep the laptop awake until scheduled.</p>
+        <p class="weekly-note" id="review-status" role="status"></p>
+        <details id="review-details" hidden>
+          <summary>Audience review and guidance for new scripts</summary>
+          <div id="review-content"></div>
+        </details>
+        <div id="reserve-counts"></div>
+        <p class="weekly-note" id="reserve-status" role="status"></p>
+        <details id="reserve-report" hidden>
+          <summary>Online preparation history</summary>
+          <p class="weekly-note" id="reserve-usage"></p>
+          <ul class="weekly-note" id="reserve-holds"></ul>
+        </details>
+        <button type="button" class="button button-secondary" id="sync-stories" hidden>Sync approved scripts</button>
+        <section id="production-check" aria-label="Production checks" hidden>
+          <div class="check-heading">
+            <h3>Production checks</h3>
+            <button id="check-production" class="button button-quiet" type="button">Check again</button>
+          </div>
+          <p id="check-summary" role="status"></p>
+          <div id="check-alerts"></div>
+          <div id="check-stories"></div>
+          <details id="batch-history">
+            <summary>Recent batches and next improvement</summary>
+            <p class="weekly-note" id="check-next"></p>
+            <div id="batch-records"></div>
+          </details>
+        </section>
+        <p class="weekly-note" id="reserve-stories"></p>
+        <p class="weekly-note">Render only keeps the videos on this laptop. You can review them before scheduling.</p>
+        <div class="panel-heading release-heading">
+          <h3>Public releases · New York time</h3>
+          <button id="weekly-start" class="button" type="button" disabled>Schedule rendered videos</button>
+        </div>
+        <p class="panel-intro">Scheduling authorizes final checks, private upload and scheduled public release on StoryFoundry. General audience · Synthetic disclosure on. Keep the laptop awake until scheduled.</p>
         <label class="weekly-note">Additional public Shorts per upcoming documentary
           <select id="weekly-shorts">
             <option value="0">Off</option><option value="2">Up to 2</option><option value="3">Up to 3</option>
@@ -175,7 +211,9 @@
         </label>
         <p class="weekly-note">When enabled, eligible excerpts publish 4, 21 and 27 hours after their documentary. Existing schedules stay in place.</p>
         <div id="weekly-slots"></div>
-        <p class="weekly-note">Checks 28 days of YouTube performance before writing. After backup, clears temporary clips and duplicate media for verified uploads. Finished videos stay on this laptop.</p>
+        <button id="produce-week" class="button button-primary full-width" type="button" disabled>Render and schedule public releases</button>
+        <p class="weekly-note">This starts local rendering and authorizes public release at the times above. The team uses finished videos first, then approved scripts. Failed checks trigger a replacement when available.</p>
+        <p class="weekly-note">Scheduling refreshes analytics and backs up the releases. Verified temporary files are cleared after backup. Finished videos stay on this laptop.</p>
         <div id="weekly-progress" role="status"></div>
         <div id="weekly-controls" class="job-actions" hidden>
           <button id="weekly-pause" class="button button-secondary" type="button">Pause</button>
@@ -186,6 +224,7 @@
       <details class="panel team-panel" id="team">
         <summary>Production team <span id="team-summary">Roles, decisions and performance</span></summary>
         <p class="panel-intro">Latest weekly run · Counts cover all recorded assignments. Reused steps may stay idle. A completed check can still lead to a hold.</p>
+        <section id="team-supervisor" aria-label="Production supervisor"></section>
         <div id="team-roster"></div>
         <details class="team-log" open>
           <summary>Recent decisions and activity</summary>

@@ -208,6 +208,46 @@ def test_revised_opening_must_be_reviewed_again(monkeypatch):
     assert script.editorial_review.status=="checked"
 
 
+def test_packaging_retry_removes_unquoted_prices_before_another_review(monkeypatch):
+    from yt_tier1_engine import script_gen as sg
+    from test_script_gen import body_payload, package_payload, dossier_payload
+    dossier = sg.ResearchDossier.model_validate(dossier_payload())
+    facts, models = sg._claim_catalog(dossier)
+    charts = sg._chart_catalog(dossier)
+    original = sg.PackagingPass.model_validate(package_payload("A £4 purchase."))
+    body = sg.BodyPass.model_validate(body_payload(original.hook_30s_text))
+    body.format_style = sg._format_style_for_video(1)
+    repeated = package_payload("A purchase decision.")
+    repeated["title_variants"][0] = "A £4 Device"
+    ask = MagicMock(side_effect=[sg.PackagingPass.model_validate(repeated),
+                                 sg.PackagingPass.model_validate(package_payload("A purchase decision."))])
+
+    def build(draft, pack):
+        return sg._build_script_artifact(video_id=1, dossier=dossier, package=pack, body=draft,
+            claim_catalog=facts, claim_models=models, chart_catalog=charts)
+
+    def check(items, *args):
+        return {item["scene_id"]: review.Finding(scene_id=item["scene_id"],
+                verdict="uncertain" if item.get("hook") == original.hook_30s_text else "supported",
+                reason="Unsupported fixed price", citations=[]) for item in items}
+
+    verify = MagicMock(side_effect=check)
+    monkeypatch.setattr(automation, "inspect", verify)
+    monkeypatch.setattr(sg, "_structured_response", ask)
+    monkeypatch.delenv("TTS_PROVIDER", raising=False)
+    script, _ = automation.finish(body=body, package=original, facts=facts, charts=charts,
+        excerpts=[{"text": "Prices range from £3.50 to £7.50.", "url": "https://example.org"}],
+        reviewer="test", build=build, client=None, database=None, vid=1, output=None,
+        report=MagicMock(), model_chain=("test",), expand=False, correct=True, adjustments=[])
+    assert ask.call_count == 2
+    assert '"omit_figures": ["4"]' in ask.call_args.kwargs["prompt"]
+    assert "A £4 Device" in ask.call_args.kwargs["prompt"]
+    assert verify.call_count == 2  # original and the corrected version
+    assert [i["scene_id"] for i in verify.call_args.args[0]] == [0, 1]
+    assert script.editorial_review.status == "checked"
+    assert script.scenes[0].narration.startswith("A purchase decision.")
+
+
 def test_overlap_rewrite_rechecks_the_changed_scene(monkeypatch):
     from yt_tier1_engine import script_gen as sg
     from test_script_gen import body_payload, package_payload, dossier_payload

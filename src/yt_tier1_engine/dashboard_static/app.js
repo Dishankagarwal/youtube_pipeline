@@ -226,6 +226,7 @@ function renderJobs(jobs) {
       const progressBlock = node("div", "job-progress-block");
       const progressLine = node("div", "job-progress-line");
       const activityLabels = {
+        "review-week": "Checking last week’s YouTube results",
         analytics: "Refreshing YouTube counts, watch time and traffic sources",
         ingest: "Collecting and scoring topics",
         research: "Researching and validating sources",
@@ -335,18 +336,53 @@ function updateCredentials(credentials) {
   $("#connection-count").textContent = `${configuredCount} ready`;
 }
 
-$("#weekly-start").onclick = async () => {
-  $("#weekly-start").disabled = true;
+$("#sync-stories").onclick = async () => {
+  $("#sync-stories").disabled = true;
   try {
-    await request("/api/actions/weekly", {
-      method: "POST", body: JSON.stringify({schedule: true, week: $("#weekly-start").dataset.week,
+    await request("/api/actions/sync-stories", {method: "POST", body: "{}"});
+  } catch (error) {
+    showToast(error.message, true);
+  }
+  await loadOverview();
+};
+
+$("#review-week").onclick = async () => {
+  $("#review-week").disabled = true;
+  try {
+    await request("/api/actions/review-week", {method: "POST", body: "{}"});
+    $("#review-details").open = true;
+  } catch (error) {
+    showToast(error.message, true);
+  }
+  await loadOverview();
+};
+
+$("#render-ready").onclick = async () => {
+  $("#render-ready").disabled = true;
+  try {
+    await request("/api/actions/render-ready", {method: "POST", body: "{}"});
+  } catch (error) {
+    showToast(error.message, true);
+  }
+  await loadOverview();
+};
+
+async function startBatch(combined) {
+  $("#weekly-start").disabled = true;
+  $("#produce-week").disabled = true;
+  try {
+    await request(combined ? "/api/actions/produce-week" : "/api/actions/weekly", {
+      method: "POST", body: JSON.stringify({schedule: true, render: combined, week: $("#weekly-start").dataset.week,
         shorts: Number($("#weekly-shorts").value)}),
     });
   } catch (error) {
     showToast(error.message, true);
   }
   await loadOverview();
-};
+}
+
+$("#weekly-start").onclick = () => startBatch(false);
+$("#produce-week").onclick = () => startBatch(true);
 
 async function controlWeekly(job, command) {
   $("#weekly-stop").disabled = $("#weekly-pause").disabled = true;
@@ -358,9 +394,156 @@ async function controlWeekly(job, command) {
   await loadOverview();
 }
 
-function renderWeekly(rows, jobs) {
-  const job = jobs.find(j => j.operation === "weekly");
+let checkKey = null;
+let opened = false;
+async function checkProduction() {
+  $("#check-production").disabled = true;
+  try {
+    await request("/api/actions/check-production", {method: "POST", body: "{}"});
+  } catch (error) {
+    showToast(error.message, true);
+  }
+  await loadOverview();
+}
+$("#check-production").onclick = checkProduction;
+
+function showInspection(data, busy, checking) {
+  $("#check-production").disabled = busy || checking;
+  $("#check-summary").textContent = checking ? "Checking files, artwork and local tools…" :
+    !data ? "Waiting for local checks" :
+    [data.engine, data.free_bytes == null ? "Storage unknown" : (data.free_bytes / 1e9).toFixed(1) + " GB free",
+      data.ready.length + " ready to render", data.rendered.length + " finished"].join(" · ");
+  if (!data) return;
+  const alerts = new Set([...data.render_issues, ...data.release_issues, ...data.warnings]);
+  $("#check-alerts").replaceChildren(...Array.from(alerts, message => node("div", "", message)));
+  $("#check-stories").replaceChildren(...data.stories.map(story => {
+    const row = node("div", story.issue ? "check-hold" : "");
+    const coverage = story.sparse ? " · " + story.sparse + " scenes need extra coverage" : "";
+    row.append(node("strong", "", "#" + story.id + " " + story.title),
+      node("span", "", story.issue || [story.scenes + " scenes", story.sources + " sources",
+        story.local_cuts + " local motion cues", story.thumbnails + " thumbnails"].join(" · ") + coverage));
+    return row;
+  }));
+  const tip = data.improvement;
+  $("#check-next").textContent = tip.reason + " " + tip.instruction +
+    (tip.ctr_films ? " · Click-through data for " + tip.ctr_films + " films." : " · No qualifying click-through data.");
+  $("#batch-records").replaceChildren(...data.history.map(run => node("div", "", [
+    new Date(run.start).toLocaleDateString(), run.status, Math.ceil(run.seconds / 60) + " min",
+    run.rendered + " rendered", run.scheduled + " scheduled", run.holds + " held",
+    run.failed + " failed checks", run.interventions + " operator interventions"].join(" · "))));
+}
+
+function showWeekReview(review, jobs, blocked) {
+  const job = jobs.find(j => j.operation === "review-week");
+  const busy = ["queued", "running"].includes(job?.status);
+  const failed = job?.status === "failed";
+  const button = $("#review-week");
+  button.disabled = blocked || busy;
+  button.textContent = busy ? "Reviewing…" : "Review last week";
+  const status = $("#review-status");
+  status.classList.toggle("warning", failed || Boolean(review?.stale));
+  const delivery = review?.stale ? "Guidance expired" : review?.shared ?
+    "Shared with the agents for new scripts" : "Saved on this laptop";
+  const range = review && [review.start, review.end].map(day =>
+    new Date(day + "T12:00:00").toLocaleDateString(undefined, {month: "short", day: "numeric"})).join(" – ");
+  status.textContent = busy ? (job.progress || 0) + "% · " + job.progress_message :
+    failed ? job.error : review ? range + " · " + delivery :
+    "Review the last 7 completed days on YouTube. Guidance applies to future scripts only.";
+  $("#review-details").hidden = !review;
+  if (!review) return;
+  const content = $("#review-content");
+  if (content.dataset.captured === review.captured && content.dataset.delivery === delivery) return;
+  content.dataset.captured = review.captured;
+  content.dataset.delivery = delivery;
+  const list = node("ul");
+  for (const tip of review.tips) list.append(node("li", "", tip));
+  const totals = node("div", "review-totals");
+  for (const [label, value] of [["Views", review.views], ["Minutes watched", review.minutes],
+    ["Subscribers gained", review.subscribers], ["US, UK, CA, AU views", review.market_views ?? "Unreported"]]) {
+    const metric = node("div");
+    metric.append(node("span", "", label), node("strong", "", String(value)));
+    totals.append(metric);
+  }
+  content.replaceChildren(
+    totals,
+    node("h4", "", review.stale ? "Previous guidance" : "Guidance for new scripts"),
+    node("p", "", review.reason), list,
+    node("h4", "", "Video results · " + range)
+  );
+  for (const film of review.films) content.append(node("p", "", film));
+  for (const note of [review.comparison, review.shorts]) if (note) content.append(node("p", "", note));
+  if (review.unavailable.length) content.append(node("p", "", "Missing data for " + review.unavailable.join(", ")));
+  const income = review.income;
+  const earned = Number.isFinite(income.usd) ? "$" + income.usd.toFixed(2) + " estimated" : income.status;
+  content.append(node("p", "", "Monthly goal $" + review.goal.toLocaleString() + " · " + income.month + " · " + earned));
+}
+
+function renderWeekly(rows, jobs, reserve) {
+  const job = jobs.find(j => ["weekly", "render-ready"].includes(j.operation));
   const active = ["queued", "running"].includes(job?.status);
+  const online = reserve.online;
+  const syncing = jobs.some(j => j.operation === "sync-stories" && ["queued","running"].includes(j.status));
+  const checking = jobs.some(j => j.operation === "check-production" && ["queued","running"].includes(j.status));
+  showWeekReview(reserve.review, jobs, active || syncing || checking);
+  $("#production-check").hidden = !reserve.can_check;
+  const inspection = reserve.inspection;
+  if (reserve.can_check) {
+    const key = JSON.stringify([reserve.ready, reserve.rendered, online?.updated_at,
+      job?.completed_at, jobs.find(j => j.operation === "analytics")?.completed_at]);
+    if (opened && !active && !syncing && !checking && key !== checkKey) {
+      checkKey = key;
+      void checkProduction();
+    }
+    showInspection(inspection, active || syncing, checking);
+  }
+  const pendingCheck = reserve.can_check && (!inspection || checking);
+  const ready = inspection ? inspection.ready.filter(id => reserve.ready.includes(id)) : reserve.ready;
+  const finished = inspection ? reserve.rendered.filter(id => inspection.rendered.includes(id)) : reserve.rendered;
+  const canRender = !pendingCheck && !inspection?.render_issues.length;
+  const canRelease = !pendingCheck && !inspection?.release_issues.length;
+  $("#sync-stories").hidden = !online;
+  $("#sync-stories").disabled = active || syncing || checking;
+  $("#sync-stories").textContent = syncing ? "Syncing…" : "Sync approved scripts";
+  const boxes = Object.entries({discovered: online?.counts ? "Online topics" : "Topics",
+    researched: online?.counts ? "Online research" : "Sources checked",
+    ready: online ? "Approved on laptop" : "Scripts approved", rendered: "Rendered"});
+  $("#reserve-counts").replaceChildren(...boxes.map(([key, name]) => {
+    const box = node("div");
+    const target = reserve.targets[key];
+    const count = online?.counts && ["discovered", "researched"].includes(key) ? online.counts[key] : reserve.counts[key];
+    box.append(node("span", "", name), node("strong", "", target ? count + " / " + target : String(count)));
+    if (target) {
+      const meter = document.createElement("progress");
+      meter.max = target;
+      meter.value = Math.min(count, target);
+      meter.setAttribute("aria-label", name);
+      box.append(meter);
+    }
+    return box;
+  }));
+  const source = online || reserve;
+  const checked = source.updated_at ? " · " + new Date(source.updated_at).toLocaleString() : "";
+  const detail = online?.counts ? " · " + online.counts.ready + " approved online · " + online.imported + " newly imported" : "";
+  const held = source.counts ? " · " + source.counts.held + " held for review" : "";
+  $("#reserve-status").textContent = source.message + checked + detail + held;
+  const stats = online?.stats;
+  $("#reserve-report").hidden = !stats;
+  if (stats) {
+    $("#reserve-usage").textContent = stats.requests + " Gemini requests · " + stats.approved +
+      " scripts approved in total" + (stats.requests_per_approval == null ? "" :
+        " · " + stats.requests_per_approval + " requests per approval, including research and retries");
+    const labels = {MissingSourceText: "Source text unavailable", IncompleteReview: "Review incomplete",
+      ValueError: "Story failed validation"};
+    $("#reserve-holds").replaceChildren(...Object.entries(stats.holds).map(([reason, count]) =>
+      node("li", "", count + " held · " + (labels[reason] || reason || "Needs review"))));
+  }
+  const next = ready.slice(0, 3);
+  $("#reserve-stories").textContent = next.length ? "Next up · " + next.map(id =>
+    "#" + id + " " + (state.videos.find(v => v.video_id === id)?.topic_title || "")).join(" · ") :
+    reserve.ready.length ? "Check the story files before rendering." : "Waiting for a script that passes the evidence check.";
+  $("#render-ready").disabled = active || !canRender || !next.length;
+  $("#render-ready").textContent = active && job.operation === "render-ready" ? "Rendering…" :
+    next.length ? "Render only · " + next.length + (next.length === 1 ? " video" : " videos") : "Render only";
   $("#weekly-controls").hidden = $("#weekly-safety").hidden = !active;
   if (active) {
     const paused = ["paused", "pausing"].includes(job.control);
@@ -388,15 +571,35 @@ function renderWeekly(rows, jobs) {
   button.dataset.week = rows[0].slot;
   const extra = $("#weekly-shorts");
   extra.disabled = active;
-  extra.onchange = () => renderWeekly(rows, jobs);
-  button.disabled = active || (!left.length && !(Number(extra.value) &&
-    rows.some(r => r.phase === "scheduled" && Date.parse(r.slot) > Date.now())));
-  button.textContent = active ? "Production " + (job.control || job.status) : !left.length ?
-    (button.disabled ? "Week complete" : "Schedule Shorts") :
-    left.some(r => r.video_id) ? "Resume & schedule" : "Produce & schedule " + left.length;
+  extra.onchange = () => renderWeekly(rows, jobs, reserve);
+  const resume = left.some(r => r.video_id);
+  const available = Math.min(finished.length, left.length);
+  const combined = $("#produce-week");
+  const planned = Math.min(left.length, finished.length + (canRender ? ready.length : 0) + left.filter(r => r.video_id).length);
+  const uncertain = left.some(r => r.phase === "uploading");
+  combined.disabled = active || syncing || !canRelease || !planned || uncertain;
+  combined.textContent = active ? "Production in progress" : syncing ? "Syncing approved stories…" :
+    uncertain ? "Check the unconfirmed upload in Studio" :
+    pendingCheck ? "Checking production readiness…" :
+    !canRelease || (!canRender && !planned && ready.length) ? "Review production checks" :
+    !left.length ? "Week complete" : !planned ? "Waiting for approved stories" :
+    (resume ? "Resume production" : "Render and schedule") + " · Up to " + planned + " public " +
+    (planned === 1 ? "release" : "releases");
+  if (!reserve.can_produce_week) {
+    combined.disabled = true;
+    combined.textContent = "Restart the dashboard server to enable Render and schedule";
+  }
+  const shorts = Number(extra.value) && rows.some(r => r.phase === "scheduled" && Date.parse(r.slot) > Date.now());
+  button.disabled = active || uncertain || !canRelease || !(resume || available || shorts);
+  button.textContent = active && job.operation === "weekly" ? "Scheduling…" : resume ? "Resume scheduling" :
+    available ? "Schedule " + available + " rendered" : shorts ? "Schedule Shorts" :
+      left.length ? "Schedule rendered videos" : "Week complete";
   const result = job?.result;
   const cleanup = result?.cleanup;
   const summary = [result?.analytics, result?.backup];
+  if (result?.scheduled?.length) summary.push("Scheduled #" + result.scheduled.join(", #"));
+  if (result?.rendered?.length) summary.push("Rendered #" + result.rendered.join(", #") + " · No uploads");
+  if (result?.failed?.length) summary.push("Render failed for #" + result.failed.join(", #"));
   if (result?.shorts) summary.push(result.shorts + " Shorts scheduled");
   if (result?.shorts_review?.length) summary.push("Check Shorts in Studio for #" + result.shorts_review.join(", #"));
   if (cleanup) {
@@ -409,6 +612,58 @@ function renderWeekly(rows, jobs) {
     job?.status === "stopped" ? job.progress_message : job?.error || summary.filter(Boolean).join(" · ");
 }
 
+function showSupervisor(data, names) {
+  const panel = $("#team-supervisor");
+  if (!panel || !data) return;
+  const analyst = data.analyst;
+  const money = new Intl.NumberFormat("en-US", {style: "currency", currency: "USD"});
+  const details = node("details");
+  details.open = Boolean(panel.querySelector("details")?.open);
+  const income = analyst.income;
+  const amount = income?.usd;
+  panel.replaceChildren(node("h3", "eyebrow", data.name),
+    node("small", "", data.reviewed + " completed work records reviewed, including past runs"));
+  const target = "Monthly goal " + money.format(analyst.goal);
+  if (Number.isFinite(amount)) {
+    const gap = analyst.gap;
+    panel.append(node("p", "", target + " · " + income.month + " estimated revenue " +
+      money.format(amount) + " · " + analyst.progress + "% · " + (gap > 0 ? money.format(gap) + " remaining" : "Goal reached")));
+    const bar = node("progress");
+    bar.max = analyst.goal;
+    bar.value = Math.max(0, amount);
+    bar.setAttribute("aria-label", "Monthly revenue progress");
+    panel.append(bar);
+  } else {
+    panel.append(node("p", "", target + " · " + (income?.month || "") +
+      " earnings unavailable · " + (income?.status || "Waiting for refresh")));
+    if (income?.status === "Permission needed") {
+      panel.append(node("small", "", "Optional one-time authorization in PowerShell"),
+        node("code", "", ".\\.venv\\Scripts\\python.exe -m yt_tier1_engine analytics --refresh --revenue"));
+    }
+  }
+  if (analyst.end) {
+    panel.append(node("small", "", (analyst.stale ? "Stale · " : "") +
+      "28 days ending " + analyst.end + " · " + analyst.measured + " documentaries with data · " +
+      analyst.views + " views · " + (analyst.target_views || "No") + " reported target-market views"));
+  }
+  panel.append(node("p", "", analyst.reason + " " + analyst.instruction));
+  details.append(node("summary", "", data.lessons.length + " active corrections · Official guidance"));
+  for (const text of analyst.diagnostics || []) details.append(node("p", "", text));
+  for (const note of data.lessons) {
+    const line = node("p");
+    line.append(node("strong", "", note.roles.map(r => names.get(r) || r).join(", ") +
+      (note.video_id ? " · #" + note.video_id : "")), node("br"), document.createTextNode(note.instruction));
+    details.append(line);
+  }
+  for (const source of analyst.sources) {
+    const line = node("p", "", source.tip + " ");
+    line.append(safeLink(source.url, "YouTube Help · verified " + source.checked));
+    details.append(line);
+  }
+  if (analyst.sources.length < 3) details.append(node("small", "", "Some official guidance is awaiting verification."));
+  panel.append(details);
+}
+
 let teamSnapshot = "";
 async function loadTeam() {
   if (!$("#team").open || $("#team").hidden) return;
@@ -417,6 +672,7 @@ async function loadTeam() {
     const key = JSON.stringify(data);
     if (key === teamSnapshot) return;
     const names = new Map(data.roster.map(a => [a.role, a.name]));
+    showSupervisor(data.supervisor, names);
     const groups = new Map();
     for (const agent of data.roster) {
       if (!groups.has(agent.group)) {
@@ -431,7 +687,13 @@ async function loadTeam() {
       head.append(node("strong", "", agent.name), node("span", "team-state " + status, status));
       const t = agent.totals;
       row.append(head, node("small", "", agent.engine + " · v" + agent.version));
-      if (agent.brief) row.append(node("p", "", agent.brief));
+      if (agent.brief) {
+        const brief = node("details", "team-brief");
+        brief.open = Boolean(document.getElementById("brief-" + agent.role)?.open);
+        brief.id = "brief-" + agent.role;
+        brief.append(node("summary", "", "Role instructions"), node("p", "", agent.brief));
+        row.append(brief);
+      }
       if (latest) row.append(node("p", "", (latest.video_id ? "#" + latest.video_id + " · " : "") + latest.assignment));
       if (t.attempts) row.append(node("small", "",
         `${t.completed}/${t.attempts} completed · ${t.held} held · ${t.failed} failed · avg ${(t.average_ms / 1000).toFixed(1)}s`));
@@ -448,6 +710,8 @@ async function loadTeam() {
       item.append(node("small", "", new Date(work.started_at).toLocaleString() + " · " +
         names.get(work.role) + " v" + work.version + video + " · " + work.status));
       item.append(node("p", "", [work.assignment, work.decision].filter(Boolean).join(" · ")));
+      if (work.supervisor_verdict) item.append(node("small", "", "Supervisor · " +
+        work.supervisor_verdict + (work.lesson ? " · " + work.lesson : "")));
       log.append(item);
     }
     const budget = data.limit === null ? data.requests : data.requests + "/" + data.limit;
@@ -465,7 +729,7 @@ async function loadOverview() {
     const data = await request("/api/overview");
     state.videos = data.videos;
     state.counts = data.counts;
-    renderWeekly(data.weekly, data.jobs);
+    renderWeekly(data.weekly, data.jobs, data.reserve);
     $("#metric-total").textContent = data.total;
     $("#metric-discovered").textContent = data.counts.DISCOVERED || 0;
     $("#metric-researched").textContent = data.counts.RESEARCHED || 0;
@@ -1301,6 +1565,11 @@ $("#topic-form").addEventListener("submit", async (event) => {
   }
 });
 
-loadOverview();
+loadOverview().then(() => {
+  opened = true;
+  const sync = $("#sync-stories");
+  if (!sync.hidden && !sync.disabled) sync.click();
+  else if (sync.hidden) void loadOverview();
+});
 if (location.hash === "#settings") openHealth();
 window.setInterval(loadOverview, 4000);

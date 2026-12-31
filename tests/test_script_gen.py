@@ -379,6 +379,107 @@ class ScriptGenerationTests(unittest.TestCase):
         self.assertTrue({"writer", "director", "seo", "shorts"} <= {
             work["role"] for work in team.overview(self.database_path)["history"]})
 
+    @patch("yt_tier1_engine.script_gen.genai.Client")
+    def test_supervised_writer_recovers_missing_scenes_without_an_extra_call(self, factory):
+        from yt_tier1_engine import team
+        body = body_payload(self.hook)
+        body["scenes"] = body["scenes"][:7]
+        for scene in body["scenes"][3:]:
+            scene.update(visual_type="stock_video", chart_dataset_ref=None,
+                         visual_search_terms=["factory", "machines"])
+        last = body["scenes"][-1]
+        words = last["narration"].split()
+        last["narration"] = " ".join(words[:70]) + ". Then " + " ".join(words[70:])
+        body["scenes"][0]["direction"] = dict(layout="right", zoom="in", sound="sound " * 60,
+                                               transition="next " * 70)
+        generate = factory.return_value.models.generate_content
+        generate.side_effect = [SimpleNamespace(text=json.dumps(item)) for item in (
+            package_payload(self.hook), body)]
+        with team.supervise(self.database_path):
+            script = json.loads(self._prepare().read_text(encoding="utf8"))
+        self.assertEqual(generate.call_count, 2)
+        schema = generate.call_args.kwargs["config"].response_json_schema
+        self.assertIn("8 to 24", schema["properties"]["scenes"]["description"])
+        self.assertNotIn("minItems", json.dumps(schema))
+        self.assertNotIn("maxItems", json.dumps(schema))
+        self.assertNotIn("direction", schema["$defs"]["GeneratedScene"]["properties"])
+        self.assertEqual([s["scene_id"] for s in script["scenes"]], list(range(1, 9)))
+        self.assertEqual(" ".join(s["narration"] for s in script["scenes"]),
+                         " ".join(s["narration"] for s in body["scenes"]))
+        self.assertTrue(all(s["claim_refs"] == ["fact_1"] for s in script["scenes"]))
+        self.assertLessEqual(len(script["scenes"][0]["direction"]["sound"]), 120)
+        self.assertLessEqual(len(script["scenes"][0]["direction"]["transition"]), 180)
+
+    @patch("yt_tier1_engine.script_gen.genai.Client")
+    def test_retry_names_scene_count_and_reuses_packaging(self, factory):
+        from yt_tier1_engine import team
+        bad = body_payload(self.hook)
+        bad["scenes"] = bad["scenes"][:3]
+        generate = factory.return_value.models.generate_content
+        generate.side_effect = [SimpleNamespace(text=json.dumps(item)) for item in (
+            package_payload(self.hook), bad, body_payload(self.hook))]
+        with team.supervise(self.database_path):
+            with self.assertRaises(ValueError):
+                self._prepare()
+            self.assertEqual(team.writer_retry(self.video_id + 1), "")
+            self._prepare()
+        self.assertEqual(generate.call_count, 3)
+        prompt = generate.call_args.kwargs["contents"]
+        self.assertIn("Priority correction for attempt 2", prompt)
+        self.assertIn("wrong scene count", prompt)
+        self.assertEqual(team.writer_retry(self.video_id), "")
+
+    @patch("yt_tier1_engine.script_gen.genai.Client")
+    def test_weekly_skips_saved_summary_without_spending_writer_quota(self, client):
+        from yt_tier1_engine import team, weekly
+        messages = []
+        with team.supervise(self.database_path):
+            result = weekly.produce_one(self.database_path, self.config_path, self.root / "runs",
+                                        self.video_id, lambda percent, text: messages.append(text))
+        client.assert_not_called()
+        self.assertIsNone(result)
+        self.assertIn("No readable source excerpts", messages[-1])
+
+    @patch("yt_tier1_engine.script_gen.genai.Client")
+    def test_review_feedback_does_not_restart_validated_writing(self, factory):
+        from yt_tier1_engine import team, supervisor
+        generate = factory.return_value.models.generate_content
+        generate.side_effect = [SimpleNamespace(text=json.dumps(item)) for item in (
+            package_payload(self.hook), body_payload(self.hook))]
+        with team.supervise(self.database_path):
+            with patch("yt_tier1_engine.script_gen.save_script_package", side_effect=sqlite3.OperationalError("stopped")):
+                with self.assertRaisesRegex(RuntimeError, "stopped"):
+                    self._prepare()
+            team.decision(self.video_id, "Packaging", "ValueError", "failed", "seo")
+        with team.supervise(self.database_path):
+            self.assertIn(supervisor.LESSONS["packaging"].instruction, team.brief("seo"))
+            self._prepare()
+        self.assertEqual(generate.call_count, 2)
+
+    def test_recut_is_all_or_nothing_and_protects_hook_and_charts(self):
+        from yt_tier1_engine import writer
+        section = "A " + "word " * 24 + "sentence."
+        long_text = " ".join([section] * 8)
+        scenes = [
+            dict(scene_id=1, narration=long_text, visual_type="stock_video"),
+            dict(scene_id=2, narration=long_text, visual_type="custom_chart", chart_dataset_ref="data"),
+            dict(scene_id=3, narration=section + " " + section, visual_type="primary_doc"),
+        ]
+        original = json.dumps(scenes)
+        writer.split_short_draft(scenes, long_text)
+        self.assertEqual(json.dumps(scenes), original)
+
+    def test_writer_feedback_uses_fixed_instructions_only(self):
+        from yt_tier1_engine import team
+        with team.supervise(self.database_path):
+            with self.assertRaises(ValueError), team.assignment("writer", self.video_id, "Draft"):
+                raise ValueError("Scene 1 references unknown dossier facts: private_input")
+            prompt = team.writer_retry(self.video_id)
+            self.assertIn("evidence", prompt)
+            self.assertNotIn("private_input", prompt)
+        with team.supervise(self.database_path):
+            self.assertEqual(team.writer_retry(self.video_id), "")
+
     def _replace_dossier(self, dossier: dict) -> None:
         connection = sqlite3.connect(self.database_path)
         try:

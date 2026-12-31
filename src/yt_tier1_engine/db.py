@@ -248,11 +248,58 @@ def initialize_database(database_path: str | Path) -> None:
         connection.execute("CREATE INDEX IF NOT EXISTS work_by_batch ON agent_work(batch, id)")
         connection.execute("CREATE INDEX IF NOT EXISTS work_by_role ON agent_work(role, version, status)")
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS supervisor_reviews (
+                work_id INTEGER PRIMARY KEY REFERENCES agent_work(id) ON DELETE CASCADE,
+                verdict TEXT NOT NULL, lesson TEXT NOT NULL, reviewed_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS channel_reviews (
+                end_date TEXT PRIMARY KEY, captured TEXT NOT NULL, evidence TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS weekly_reviews (
+                end_date TEXT PRIMARY KEY, brief TEXT NOT NULL, summary TEXT,
+                shared INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS coaching_trials (
+                video_id INTEGER PRIMARY KEY REFERENCES videos(id),
+                strategy TEXT NOT NULL, assigned_at TEXT NOT NULL
+            )
+        """)
+        from .supervisor import backfill
+        backfill(connection)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS weekly_production (
                 video_id INTEGER PRIMARY KEY REFERENCES videos(id),
                 slot TEXT UNIQUE,
                 phase TEXT NOT NULL,
                 detail TEXT NOT NULL DEFAULT ''
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS preparation_items (
+                video_id INTEGER PRIMARY KEY REFERENCES videos(id),
+                stage TEXT NOT NULL, detail TEXT NOT NULL, updated_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS preparation_refills (
+                queue TEXT PRIMARY KEY
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS preparation_imports (
+                story TEXT PRIMARY KEY, video_id INTEGER UNIQUE NOT NULL REFERENCES videos(id)
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS preparation_worker (
+                id INTEGER PRIMARY KEY CHECK(id=1), owner TEXT, expires REAL NOT NULL,
+                message TEXT NOT NULL, updated_at TEXT NOT NULL
             )
         """)
         connection.execute("""

@@ -41,6 +41,10 @@ def select(script, captions, count, version="1.0"):
             group = group + more
             end += 1
         duration = (group[-1]["endFrame"] - start) / 1000
+        # A useful reference in the documentary can become a static vertical clip.
+        # Keep a chart when the excerpt also contains an explanatory scene.
+        if all(getattr(s, "visual_type", None) == "custom_chart" for s, _ in scenes[i:end+1]):
+            continue
         if not 15 <= duration <= 59 or not re.search(r'[.!]["”]?$' , group[-1]["text"]):
             continue
         score = 3*(scene.scene_id in preferred) + 2*(25 <= duration <= 50) + (

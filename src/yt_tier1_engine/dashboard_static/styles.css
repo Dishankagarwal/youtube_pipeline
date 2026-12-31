@@ -339,6 +339,15 @@ h1 {
 .team-member { padding: 11px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; font-size: 13px; }
 .team-member small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; }
 .team-member p { margin: 5px 0 0; line-height: 1.5; }
+.team-member .team-brief summary { margin-top: 7px; color: var(--accent); font-size: 13px; }
+#team-supervisor { margin: 12px 0 20px; padding: 18px; border: 1px solid var(--border); border-radius: 12px; }
+#team-supervisor p { margin: 9px 0; line-height: 1.5; font-size: 14px; }
+#team-supervisor small { display: block; color: var(--muted); }
+#team-supervisor details { margin-top: 14px; }
+#team-supervisor summary { font-size: 14px; color: var(--accent); }
+#team-supervisor a { color: var(--accent); }
+#team-supervisor code { display: block; margin-top: 5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+#team-supervisor progress { width: min(100%, 420px); accent-color: var(--accent); }
 .team-state { font-size: 11px; color: var(--muted); text-transform: uppercase; }
 .team-state.running, .team-state.completed { color: #c2ef74; }
 .team-state.warning, .team-state.held, .team-state.failed { color: #ffc070; }
@@ -346,6 +355,46 @@ h1 {
 #team-history { max-height: 300px; overflow: auto; margin-top: 12px; }
 #weekly-shorts { font: inherit; color: inherit; background: var(--panel-deep); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; margin: 0 0 12px 8px; }
 #weekly { margin: 16px 0; }
+#weekly > .panel-heading { flex-wrap: wrap; }
+.queue-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+#review-week { color: var(--accent); border-color: var(--accent); }
+#review-status { margin: 0 0 12px; }
+#review-status.warning { color: #ffc070; }
+#review-details { margin: 0 0 16px; padding: 12px 16px; border-radius: 12px; background: var(--panel-deep); }
+#review-details summary { color: var(--accent); cursor: pointer; font-size: 14px; }
+#review-content { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+#review-content h4 { margin: 14px 0 5px; }
+#review-content p { margin: 6px 0; color: var(--muted); }
+#review-content ul { margin: 5px 0; padding-left: 20px; }
+.review-totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; padding: 14px 0 10px; border-bottom: 1px solid var(--border); }
+.review-totals span { font-size: 12px; color: var(--muted); }
+.review-totals strong { display: block; font-size: 18px; }
+@media (max-width: 780px) { .review-totals { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 580px) {
+  .queue-actions, .queue-actions button { width: 100%; }
+}
+#reserve-counts { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(145px,1fr)); }
+#reserve-counts > div { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-deep); }
+#reserve-counts span { color: var(--muted); font-size: 13px; }
+#reserve-counts strong { display: block; font-size: 22px; margin: 6px 0; }
+#reserve-counts progress { width: 100%; height: 6px; accent-color: var(--accent, #c4ef72); }
+#reserve-report { margin: 12px 0; overflow-wrap: anywhere; }
+#reserve-report summary { cursor: pointer; font-size: 13px; color: var(--accent); }
+#reserve-holds { padding-left: 18px; }
+#reserve-holds:empty { display: none; }
+#produce-week { margin-top: 14px; }
+#produce-week:disabled { cursor: default; }
+#production-check { background: var(--panel-deep); padding: 16px; border: 1px solid var(--border); border-radius: 12px; margin-top: 14px; font-size: 13px; line-height: 1.55; }
+.check-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.check-heading h3 { margin: 0; font-size: 15px; }
+#check-summary { margin: 6px 0; color: var(--muted); }
+#check-alerts, .check-hold { color: #ffd490; }
+#check-stories > div, #batch-records > div { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; overflow-wrap: anywhere; }
+#check-stories span { display: block; color: var(--muted); }
+#batch-history { margin-top: 10px; }
+#batch-history summary { color: var(--accent); cursor: pointer; }
+#weekly .release-heading { margin: 20px 0 10px; padding-top: 16px; border-top: 1px solid var(--border); }
+#weekly .release-heading h3 { margin: 0; }
 #weekly .panel-heading { flex-wrap: wrap; }
 #weekly .panel-intro { font-size: 13px; }
 #weekly-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(235px, 100%), 1fr)); gap: 10px; }

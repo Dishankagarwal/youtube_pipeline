@@ -121,9 +121,9 @@ def _prepare_metadata(
     if script_urls:
         generated_sources = "\n\nSources:\n" + "\n".join(f"- {url}" for url in script_urls)
         description = description.removesuffix(generated_sources).rstrip()
-    source_urls = list(dict.fromkeys(
-        [*script_urls, *(dossier.get("source_urls") or [])]
-    ))
+    # A checked brief may have explicitly removed unreliable dossier sources.
+    source_urls = list(dict.fromkeys(script_urls if script.get("verified_evidence") else
+                                    [*script_urls, *(dossier.get("source_urls") or [])]))
     licenses = get_asset_licenses(database_path, video_id)
     credits = []
     for item in licenses:
@@ -183,8 +183,12 @@ def _prepare_metadata(
     )
 
 
+REVENUE_SCOPE = "https://www.googleapis.com/auth/yt-analytics-monetary.readonly"
+
+
 def _credentials(
-    client_path: Path, token_path: Path, *, analytics: bool = False, captions: bool = False
+    client_path: Path, token_path: Path, *, analytics: bool = False, captions: bool = False,
+    revenue: bool = False
 ) -> Any:
     if client_path.resolve() == token_path.resolve():
         raise RuntimeError("Use separate files for the YouTube OAuth client and saved token.")
@@ -195,8 +199,10 @@ def _credentials(
     except ImportError as error:
         raise RuntimeError("Install YouTube support with: pip install .[youtube]") from error
     prefix = "https://www.googleapis.com/auth/"
-    if analytics:
+    if analytics or revenue:
         scopes = [prefix + "yt-analytics.readonly", prefix + "youtube.readonly"]
+        if revenue:
+            scopes.append(REVENUE_SCOPE)
     else:
         scopes = [prefix + ("youtube.force-ssl" if captions else "youtube.upload")]
     credentials = None
@@ -206,7 +212,7 @@ def _credentials(
             credentials = Credentials.from_authorized_user_file(str(token_path))
         except (ValueError, TypeError, AttributeError) as error:
             raise RuntimeError("Invalid YouTube token file. Check YOUTUBE_TOKEN_PATH.") from error
-        if not analytics and credentials.has_scopes([prefix + "youtube.force-ssl"]):
+        if not (analytics or revenue) and credentials.has_scopes([prefix + "youtube.force-ssl"]):
             scopes = [prefix + "youtube.force-ssl"]
         if not credentials.has_scopes(scopes):
             scopes = sorted(set(scopes).union(credentials.scopes or []))
@@ -254,9 +260,9 @@ def youtube_credential_paths() -> tuple[Path, Path]:
     return client_path, token_path
 
 
-def youtube_credentials(*, analytics: bool = False, captions: bool = False) -> Any:
+def youtube_credentials(*, analytics: bool = False, captions: bool = False, revenue: bool = False) -> Any:
     client_path, token_path = youtube_credential_paths()
-    return _credentials(client_path, token_path, analytics=analytics, captions=captions)
+    return _credentials(client_path, token_path, analytics=analytics, captions=captions, revenue=revenue)
 
 
 def connect_youtube() -> str:

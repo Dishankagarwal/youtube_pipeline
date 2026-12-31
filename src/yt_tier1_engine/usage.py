@@ -12,6 +12,10 @@ from typing import Any, Iterator
 from yt_tier1_engine.db import _connect
 
 
+class RequestLimitReached(RuntimeError):
+    """No request was sent because the local allowance was exhausted."""
+
+
 def set_daily_limit(database: Path, limit: int | None) -> None:
     if limit is not None and (type(limit) is not int or not 0 <= limit < 2**63):
         raise ValueError("Use a non-negative whole number or leave the daily limit blank.")
@@ -79,7 +83,7 @@ def track_request(
         if limit is not None:
             count = db.execute("SELECT count(*) FROM gemini_usage WHERE day=?", (day,)).fetchone()[0]
             if count >= limit:
-                raise RuntimeError(
+                raise RequestLimitReached(
                     f"Daily Gemini limit reached ({count}/{limit}). Change it in Settings "
                     "or retry after local midnight."
                 )

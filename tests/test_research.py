@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from google.genai import errors
 
+from yt_tier1_engine import team
 from yt_tier1_engine.db import (
     create_topic_video,
     get_discovered_video,
@@ -147,6 +148,29 @@ class ResearchWorkflowTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
+
+    @patch("yt_tier1_engine.gemini_models.time.sleep")
+    @patch("yt_tier1_engine.research._extract_grounded_text")
+    @patch("yt_tier1_engine.research.gemini_client")
+    def test_hosted_research_uses_remaining_model_after_scoring_outages(self, make_client, extract, sleep):
+        url = "https://example.org/topic"
+        extract.return_value = [{"url": url, "title": "Topic", "text": "A decision was made."}]
+        client = make_client.return_value
+        client.online_preparation = True
+        send = client.models.generate_content
+        send.side_effect = [
+            errors.APIError(503, {"error": {"message": "busy"}}),
+            SimpleNamespace(text=dossier_response(url)),
+        ]
+        with team.supervise(self.database_path):
+            for model in ("gemini-3.5-flash-lite", "gemini-3.6-flash"):
+                team.record_availability(model, False)
+            research_video(database_path=self.database_path, video_id=self.video_id,
+                           config_path=self.config_path, api_key="test", output_dir=self.root / "runs")
+        self.assertEqual([c.kwargs["model"] for c in send.call_args_list],
+                         ["gemini-3.1-flash-lite", "gemini-3.8-flash"])
+        self.assertTrue(all(not c.kwargs["config"].tools for c in send.call_args_list))
+        self.assertEqual(list_videos(self.database_path)[0].status, "RESEARCHED")
 
     @patch("yt_tier1_engine.research.urlopen")
     def test_primary_source_request_sends_browser_headers(self, urlopen) -> None:
@@ -372,6 +396,19 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertEqual(dossier["source_urls"], ["https://example.org/topic"])
         self.assertEqual(list_videos(self.database_path)[0].status, "RESEARCHED")
         client_factory.return_value.close.assert_called_once()
+
+    @patch("yt_tier1_engine.research._extract_grounded_text", side_effect=RuntimeError("Blocked"))
+    @patch("yt_tier1_engine.research.genai.Client")
+    @patch("yt_tier1_engine.research.generate_content_with_fallback")
+    def test_automatic_research_skips_summary_only_generation(self, generate, client, extract):
+        from yt_tier1_engine.research import MissingSourceText
+        generate.side_effect = errors.APIError(429, {"error": {"status": "RESOURCE_EXHAUSTED"}})
+        with self.assertRaises(MissingSourceText):
+            research_video(database_path=self.database_path, video_id=self.video_id,
+                           config_path=self.config_path, api_key="test", output_dir=self.root / "runs",
+                           require_excerpts=True)
+        generate.assert_called_once()
+        self.assertEqual(list_videos(self.database_path)[0].status, "DISCOVERED")
 
     @patch("yt_tier1_engine.research.trafilatura.fetch_url", return_value=None)
     @patch("yt_tier1_engine.research._read_grounded_source")
