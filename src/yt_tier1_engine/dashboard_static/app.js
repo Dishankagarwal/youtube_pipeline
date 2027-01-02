@@ -217,7 +217,8 @@ function renderJobs(jobs) {
     const top = node("div", "job-top");
     top.append(
       node("span", "job-name", `${job.operation}${job.video_id ? ` · video #${job.video_id}` : ""}`),
-      node("span", `job-status ${job.status}`, job.control || job.status),
+      node("span", `job-status ${job.status}`, job.control ||
+        (job.result?.held?.length || job.result?.failed?.length ? "Needs review" : job.status)),
     );
     row.append(top, node("p", "job-time", new Date(job.created_at).toLocaleString()));
     if (job.started_at) row.append(node("p", "job-message", jobTiming(job)));
@@ -251,6 +252,12 @@ function renderJobs(jobs) {
       row.append(node("p", "job-progress-message job-stopped", job.progress_message));
     }
     if (job.error) row.append(node("p", "job-message", job.error));
+    if (job.result?.held?.length) {
+      row.append(node("p", "job-message", "Held for review · #" + job.result.held.join(", #")));
+    }
+    if (job.result?.repaired?.length) {
+      row.append(node("p", "job-message", "Repaired locally · #" + job.result.repaired.join(", #")));
+    }
     if (job.result && job.result.queued_count !== undefined) {
       row.append(node("p", "job-message", `${job.result.queued_count} new topic(s) queued.`));
     } else if (job.result && job.result.path) {
@@ -478,13 +485,49 @@ function showWeekReview(review, jobs, blocked) {
   content.append(node("p", "", "Monthly goal $" + review.goal.toLocaleString() + " · " + income.month + " · " + earned));
 }
 
+function showVisualHolds(holds, busy) {
+  const panel = $("#visual-holds");
+  if (!holds) {
+    panel.hidden = false;
+    panel.textContent = "Restart this dashboard server to enable visual retries.";
+    return;
+  }
+  panel.hidden = !holds.length;
+  if (!holds.length) return;
+  function retry(ids, label) {
+    const button = node("button", "button button-secondary", label);
+    button.type = "button";
+    button.disabled = busy;
+    button.onclick = async () => {
+      panel.querySelectorAll("button").forEach(b => b.disabled = true);
+      try {
+        await request("/api/actions/retry-visuals", {method: "POST", body: JSON.stringify({video_ids: ids})});
+      } catch (error) {
+        showToast(error.message, true);
+      }
+      await loadOverview();
+    };
+    return button;
+  }
+  panel.replaceChildren(node("strong", "", "Held for visual review"),
+    node("p", "", "Retry keeps the original and checks the new cut. Schedule separately after it passes."));
+  for (const hold of holds) {
+    const row = node("p");
+    row.append(retry([hold.id], "Retry #" + hold.id), document.createTextNode("  " + hold.detail));
+    panel.append(row);
+  }
+  if (holds.length > 1) panel.append(retry(holds.slice(0, 3).map(h => h.id),
+    "Retry " + Math.min(3, holds.length) + " held videos"));
+}
+
 function renderWeekly(rows, jobs, reserve) {
-  const job = jobs.find(j => ["weekly", "render-ready"].includes(j.operation));
+  const job = jobs.find(j => ["weekly", "render-ready", "retry-visuals"].includes(j.operation));
   const active = ["queued", "running"].includes(job?.status);
   const online = reserve.online;
   const syncing = jobs.some(j => j.operation === "sync-stories" && ["queued","running"].includes(j.status));
   const checking = jobs.some(j => j.operation === "check-production" && ["queued","running"].includes(j.status));
   showWeekReview(reserve.review, jobs, active || syncing || checking);
+  showVisualHolds(reserve.visual_holds, active || syncing || checking);
   $("#production-check").hidden = !reserve.can_check;
   const inspection = reserve.inspection;
   if (reserve.can_check) {
@@ -598,6 +641,7 @@ function renderWeekly(rows, jobs, reserve) {
   const cleanup = result?.cleanup;
   const summary = [result?.analytics, result?.backup];
   if (result?.scheduled?.length) summary.push("Scheduled #" + result.scheduled.join(", #"));
+  if (result?.repaired?.length) summary.push("Repaired locally #" + result.repaired.join(", #"));
   if (result?.rendered?.length) summary.push("Rendered #" + result.rendered.join(", #") + " · No uploads");
   if (result?.failed?.length) summary.push("Render failed for #" + result.failed.join(", #"));
   if (result?.shorts) summary.push(result.shorts + " Shorts scheduled");

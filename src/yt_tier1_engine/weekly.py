@@ -188,6 +188,11 @@ def _produce(database, config, output, vid, report, *, from_reserve=False):
     if (folder / "final.mp4").is_file():
         from .studio import quality
         audit = team.delegate("judge", vid, "Inspect rendered frames and thumbnail readability", quality, folder, script)
+        if state == "RENDERED" and audit["issues"]:
+            from . import visual_repair
+            if visual_repair.fixable(", ".join(audit["issues"])) and (folder/"motion_scenes.json").exists():
+                audit = visual_repair.attempt(database, folder, vid, script, audit,
+                                              lambda msg, value=None: report(83, msg))
         if audit.get("shots"):
             counts = audit["shots"]
             team.decision(vid, "Visual mix", f"{counts.get('animated', 0)} 3D shots, "
@@ -408,8 +413,11 @@ def _run(database, config, output, progress, shorts_count=0, *, rendered_only=Fa
                     raise RuntimeError(f"No more eligible topics this run. Review held videos {held} or discover more.")
                 vid = candidates.pop(0)
                 with db._connect(database) as con:
-                    con.execute("INSERT INTO weekly_production(video_id,slot,phase) VALUES(?,?,'preparing')",
-                                (vid, slot))
+                    if not con.execute("""INSERT INTO weekly_production(video_id,slot,phase)
+                            VALUES(?,?,'preparing') ON CONFLICT(video_id) DO UPDATE
+                            SET slot=excluded.slot,phase='preparing',detail=''
+                            WHERE phase='repaired' AND slot IS NULL""", (vid, slot)).rowcount:
+                        raise RuntimeError("Story already assigned. Refresh the production queue.")
             team.decision(vid, "Assign production", f"Prepare release for {slot}.")
             if rendered_only and db.get_upload_record(database, vid)["status"] not in {"RENDERED", "QA_APPROVED"}:
                 raise RuntimeError("Rendered video state changed. No new production started.")

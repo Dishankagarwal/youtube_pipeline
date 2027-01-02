@@ -102,12 +102,25 @@ def encode(path, cuts, frames, seed, report):
 def physical_subject(scene, title):
     """Old card copy is editorial text. Give the illustrator a physical scene instead."""
     brief = getattr(scene, "visual_brief", "").strip()
+    context = (scene.narration + " " + title).lower()
+    if re.search(r"\b(google docs|word processor|collaborative editing|document editing)\b", context):
+        return ("side profile of two editors comparing revisions at a shared workstation",
+                "night shift in an editorial office, rows of laptop backs beyond glass",
+                "macro view of a worn delete key beside a moving cursor control wheel",
+                "remote collaborator wearing headphones at a sunlit home workstation",
+                "overhead view of colleagues working around a long table, laptops angled away",
+                "close detail of ethernet cables connecting office workstations")[scene.scene_id % 6]
+    if re.search(r"\b(dating apps?|hinge dating|online dating|dating profiles?)\b", context):
+        return ("two adults meeting outside a cafe, candid street photography",
+                "portrait session for a dating profile, photographer seen from behind",
+                "quiet restaurant table for two, one empty chair, dusk",
+                "commuter checking a dating app, reflection in a train window from behind",
+                "two friends choosing profile photos together, seated on a couch")[scene.scene_id % 5]
     if scene.visual_type == "stock_video":
         if not re.search(r"\b(chart|graph|diagram|document|screenshot|table|map|sign|warning)\b", brief, re.I):
             return brief[:90]
     if scene.visual_type != "callout_card":
         return ""
-    context = (scene.narration + " " + title).lower()
     if re.search(r"\b(phone|iphone|icloud|smartphone)\b", context):
         if "concert" in scene.narration.lower():
             return "silhouettes holding smartphones at a concert, stage spotlights in purple haze"
@@ -138,11 +151,17 @@ def edit(scene, title, duration, visual, folder, report, resolve=None, manager=N
                         physical_subject(scene, title), resolve or (lambda *_: None), FPS)
     if not cuts or (len(cuts) == 1 and cuts[0][1] == visual.media_path and not visual.is_video):
         report("No matching shots · retaining evidence artwork")
-        return SceneVisual(sid, visual.media_path, visual.is_video) if visual.cutaway else visual
+        return visual
+    return encode_edit(folder, sid, cuts, duration, title, report, manager)
+
+
+def encode_edit(folder, sid, cuts, duration, title, report, manager):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"edit_{sid}.mp4"
     frames = max(1, round(duration * FPS))
-    plan = [{"frame": start, "shot": str(asset)} for start, asset in cuts]
+    plan = [{"frame": start, "shot": str(asset.relative_to(folder))
+             if isinstance(asset, Path) and asset.is_relative_to(folder) else str(asset)}
+            for start, asset in cuts]
     digest = hashlib.sha256(json.dumps([plan, frames, title]).encode())
     for file in (Path(__file__), Path(stage.__file__), Path(stage.__file__).with_suffix(".glsl"),
                  *(asset for _,asset in cuts if isinstance(asset, Path))):

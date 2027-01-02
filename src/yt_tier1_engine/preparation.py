@@ -60,7 +60,8 @@ def inventory(database, output):
             LEFT JOIN research_excerpts e ON e.video_id=v.id
             LEFT JOIN dossiers d ON d.video_id=v.id
             LEFT JOIN script_packages s ON s.video_id=v.id
-            WHERE t.tier1_relevance_score>=7 AND v.id NOT IN (SELECT video_id FROM weekly_production)
+            WHERE t.tier1_relevance_score>=7 AND v.id NOT IN (
+                SELECT video_id FROM weekly_production WHERE phase!='repaired')
               AND v.status IN ('DISCOVERED','RESEARCHED','PACKAGED','SCRIPT_APPROVED','RENDERED','QA_APPROVED')
             ORDER BY t.tier1_relevance_score DESC, v.id
         """).fetchall()
@@ -208,11 +209,12 @@ def _replenish(database, config, output, notify, persist):
     # One pass is bounded. A provider outage stops the pass, not the next scheduled attempt.
     research_attempts = 0
     script_attempts = 0
+    prepared = 0
     while True:
         job_control.checkpoint()
         queues = inventory(database, output)
         active = _refills(database, queues)
-        needs_script = "ready" in active and script_attempts < 2
+        needs_script = "ready" in active and prepared < 2 and script_attempts < 6
         if needs_script and (queues["pending"] or queues["researched"]):
             vid = (queues["pending"] or queues["researched"])[0]
             script_attempts += 1
@@ -236,6 +238,7 @@ def _replenish(database, config, output, notify, persist):
                             if attempt == 2:
                                 raise
                 _finish(database, config, output, vid, report)
+                prepared += vid in inventory(database, output)["ready"]
             except UnsupportedStory as error:
                 _hold(database, vid, str(error))
             except (ValueError, research.MissingSourceText) as error:

@@ -100,6 +100,7 @@ class VisualManager:
         self.total_seconds = total_seconds
         self.last_motif = {}
         self.failures = 0
+        self.retry_after = 0
 
     def can_show(self, model, sid):
         return (model in stage.MODELS and self.counts[model] < MAX_APPEARANCES
@@ -235,6 +236,8 @@ class VisualManager:
         if subject and duration >= 20 and not any(query == subject for _, query in actions):
             backups.insert(0, subject)
         target = min(8, max(2, round(duration/5)))
+        if self.failures >= 3 and sid >= self.retry_after:
+            self.failures = 2  # Probe once after two intervening scenes.
         while (actions or backups) and slots and self.failures < 3 and len(assets) < target:
             checkpoint()
             def distance(action):
@@ -259,9 +262,15 @@ class VisualManager:
                 backups.append("Wide establishing view from the opposite side, foreground in silhouette, " + query)
             elif not path:
                 self.failures += 1
+                if self.failures >= 3:
+                    self.retry_after = sid + 3
 
         if (len(assets) < 2 or duration > 13 * len(assets)) and base and not visual.is_video and duration >= 8:
             add(frames*2//3, base)
+        cutaway = getattr(visual, "cutaway", None)
+        if (cutaway and cutaway != base and duration >= 8 and
+                (len(assets) < 2 or duration > 15 * len(assets)) and self.fresh(cutaway)):
+            add(frames//2, cutaway)
         # Drop cuts too short to perceive. Never repeat the old A/B artwork loop.
         assets.sort(key=lambda cut: cut[0])
         assets = assets[:max(1, frames//(2*fps))]

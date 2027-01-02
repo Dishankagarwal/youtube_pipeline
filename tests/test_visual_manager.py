@@ -78,6 +78,19 @@ def test_failed_provider_stops_after_three_calls():
     assert fetch.call_count == 3
 
 
+def test_provider_recovers_after_cooldown(tmp_path):
+    path = tmp_path/"original.png"
+    Image.radial_gradient("L").save(path)
+    manager = VisualManager(12)
+    fetch = MagicMock(side_effect=[None, None, None, path])
+    for sid, topic in enumerate(["school", "factory", "theatre", "street", "library", "station"], 1):
+        scene = SimpleNamespace(scene_id=sid, visual_type="stock_video", key_takeaway="")
+        cuts = manager.plan(scene, 28, visuals.SceneVisual(sid, None, False),
+                            [(0, "illustration", topic)], [], "", fetch, 30)
+    assert cuts == [(0, path)]
+    assert manager.failures == 0
+
+
 def test_subject_spacing_and_duration_budget():
     manager = VisualManager(14, total_seconds=500)
     assert manager.new_subject("A commuter recording a parade with a smartphone", 1)

@@ -42,7 +42,7 @@ from yt_tier1_engine.script_gen import generate_script, prepare_video
 from yt_tier1_engine.upload_yt import _prepare_metadata, youtube_credential_paths
 from yt_tier1_engine.usage import set_daily_limit, usage_summary
 from yt_tier1_engine.analytics_loop import saved_performance, write_feedback
-from yt_tier1_engine import weekly, preparation, production_check, weekly_review
+from yt_tier1_engine import weekly, preparation, production_check, weekly_review, visual_repair
 from yt_tier1_engine import director, team
 from yt_tier1_engine import job_control
 from yt_tier1_engine.packaging_judge import packaging_checks
@@ -53,7 +53,7 @@ STATIC_DIRECTORY = Path(__file__).with_name("dashboard_static")
 MAX_REQUEST_BYTES = 32_768
 MAX_INGEST_LIMIT = 25
 WRITE_HEADER = "YT-Tier1-Dashboard"
-PRODUCTION_JOBS = {"weekly", "render-ready"}
+PRODUCTION_JOBS = {"weekly", "render-ready", "retry-visuals"}
 
 
 class DashboardServer(ThreadingHTTPServer):
@@ -423,6 +423,7 @@ def _overview(state: DashboardState) -> dict[str, Any]:
         "total": len(videos),
         "weekly": weekly.overview(state.database_path),
         "reserve": {**preparation.overview(state.database_path, state.output_dir),
+                    "visual_holds": visual_repair.eligible(state.database_path),
                     "online": state.online, "can_produce_week": True,
                     "review": weekly_review.latest(state.database_path),
                     "can_check": True, "inspection": state.inspection},
@@ -821,6 +822,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if path == "/api/actions/check-production":
                 check = partial(_check_production, self.state)
                 job = self.state.jobs.submit("check-production", None, check, progress_action=check)
+                self._send_json(202, {"job": job})
+                return
+            if path == "/api/actions/retry-visuals":
+                database, output = self.state.database_path, self.state.output_dir
+                ids = payload.get("video_ids")
+                visual_repair.validate(database, ids)
+
+                def retry_visuals(progress):
+                    try:
+                        return visual_repair.retry(database, output, ids, progress)
+                    finally:
+                        self.state.inspection = None
+
+                job = self.state.jobs.submit("retry-visuals", None, retry_visuals, progress_action=retry_visuals)
                 self._send_json(202, {"job": job})
                 return
             if path == "/api/actions/render-ready":

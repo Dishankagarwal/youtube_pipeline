@@ -219,6 +219,11 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(overview["total"], 1)
         self.assertEqual(overview["videos"][0]["video_id"], self.video_id)
 
+    def test_visual_retry_refuses_unheld_video(self):
+        status, _, _ = self._request("/api/actions/retry-visuals", method="POST",
+                                     payload={"video_ids": [self.video_id]})
+        self.assertEqual(status, 400)
+
     def test_write_requires_same_origin_and_validates_topic(self) -> None:
         status, response, _ = self._request(
             "/api/topics",

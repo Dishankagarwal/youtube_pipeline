@@ -117,7 +117,7 @@ def inspect(database, output, *, progress=None):
         rows = con.execute("""SELECT v.id,v.status,w.phase FROM preparation_items p
             JOIN videos v ON v.id=p.video_id LEFT JOIN weekly_production w ON w.video_id=p.video_id
             WHERE p.stage='ready' AND v.status IN ('SCRIPT_APPROVED','RENDERED','QA_APPROVED')
-              AND (w.phase IS NULL OR w.phase IN ('preparing','rendering'))
+              AND (w.phase IS NULL OR w.phase IN ('preparing','rendering','repaired'))
             ORDER BY v.id""").fetchall()
     stories, valid = [], set()
     for index, (vid, status, phase) in enumerate(rows):
@@ -127,7 +127,7 @@ def inspect(database, output, *, progress=None):
         story = dict(id=vid, title=db.get_dashboard_video(database, vid).topic_title, status=status)
         try:
             story.update(_story(database, output, vid, status, result["engine"]))
-            if not phase and vid not in queues["ready"] + queues["rendered"]:
+            if phase in (None, "repaired") and vid not in queues["ready"] + queues["rendered"]:
                 raise ValueError("No usable research excerpts or eligible audience brief.")
             valid.add(vid)
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:

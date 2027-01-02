@@ -96,6 +96,25 @@ def test_replenish_distinct_stages_and_skip_blocked_sources(database, tmp_path, 
     assert weekly._connect_channel.call_count == 0
 
 
+def test_two_rejected_stories_do_not_exhaust_approval_target(database, tmp_path, monkeypatch):
+    ids = [topic(database, f"candidate{i}") for i in range(5)]
+    for vid in ids:
+        save_sources(database, vid)
+
+    def draft(video_id, **kw):
+        if video_id in ids[:2]:
+            raise prep.UnsupportedStory("Unsupported evidence")
+        write_script(database, video_id)
+
+    monkeypatch.setattr(sg, "prepare_video", draft)
+    monkeypatch.setattr(prep.ingest, "load_config", lambda _: {"models": {}})
+    assert prep.refill(database, None, tmp_path)
+    queues = prep.inventory(database, tmp_path)
+    assert queues["held"] == ids[:2]
+    assert queues["ready"] == ids[2:4]
+    assert queues["researched"] == ids[4:]
+
+
 def test_full_queues_and_overlapping_worker_spend_nothing(database, tmp_path, monkeypatch):
     full = {key: list(range(target)) for key, target in prep.TARGETS.items()}
     monkeypatch.setattr(prep, "inventory", lambda *_: full)
